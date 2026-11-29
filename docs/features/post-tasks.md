@@ -59,7 +59,11 @@ owns their meaning.
    here (no schema to validate the payload against).
 3. **Validate the payload** with the type's validator. All problems from steps 1 and 3 are
    reported together in one 400.
-4. **Mint `taskId`** with `randomUUID()`.
+4. **Mint `taskId`** as `YYYY.MM.DD-<hash>` with `newTaskId(new Date())` (`src/util/TaskId.ts`),
+   e.g. `2026.11.29-3f9a1c7e`. `YYYY.MM.DD` is the **UTC** date of the request. `<hash>` is 8
+   lowercase random hex chars (`randomBytes(4)`), not a content hash: resubmitting the same payload
+   is a new task and gets a new id. No collision check against GCS. The id is also the Task Folder
+   name, so folders are readable and sort chronologically. Existing UUID folders are not migrated.
 5. **Write the Task File** to `gs://{GCP_PID}-agents-data/{bucketPrefix}/{taskId}/task.json`.
    For `coding`: `gs://{GCP_PID}-agents-data/coder/{taskId}/task.json`, body
    `{ taskId, repoURL, issueURL, baseBranch? }`. Nothing added, nothing renamed: no `type`, no
@@ -92,6 +96,7 @@ No database, no Agent Registry (see [concept §8](../concept.md#8-not-doing-and-
 
 | Piece | Where |
 |---|---|
+| TaskId minting | `src/util/TaskId.ts` (`newTaskId(now)`). |
 | Delegate `PostTask` | `src/dlg/PostTask.ts`. `parseRequest` does steps 1–3, `do` does steps 4–7. |
 | Task-type registry | `src/util/TaskTypes.ts` (suggested). |
 | GCS writer | `src/api/AgentsDataBucketAPI.ts`. The only place that talks to the bucket. |
@@ -102,7 +107,7 @@ No database, no Agent Registry (see [concept §8](../concept.md#8-not-doing-and-
 ### 4.1 Success — 201 (200 for now, see §6)
 
 ```json
-{ "taskId": "7b1e…", "taskFile": "gs://<pid>-agents-data/coder/7b1e…/task.json" }
+{ "taskId": "2026.11.29-3f9a1c7e", "taskFile": "gs://<pid>-agents-data/coder/2026.11.29-3f9a1c7e/task.json" }
 ```
 
 ### 4.2 Errors

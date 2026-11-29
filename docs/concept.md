@@ -107,7 +107,7 @@ Delegate `PostTask` (`src/dlg/PostTask.ts`), following the template's delegate c
    It checks presence only and doesn't parse the values, because `agent-coder` owns the
    meaning of the fields. `baseBranch` is optional; if missing, it isn't written, and
    `agent-coder` defaults it to `main`. Every missing field is reported in one 400.
-2. **Mint `taskId`.** `randomUUID()`.
+2. **Mint `taskId`.** `newTaskId(new Date())`, in the format `YYYY.MM.DD-<hash>` (UTC date + 8 random hex chars).
 3. **Write the Task File** through `AgentsDataBucketAPI` (`src/api/`). The body is
    `{ taskId, repoURL, issueURL, baseBranch? }`, which is exactly `agent-coder`'s
    `TaskSpec` wire format.
