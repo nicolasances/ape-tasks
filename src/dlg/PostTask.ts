@@ -1,9 +1,9 @@
-import { randomUUID } from "crypto";
 import { Request } from "express";
 import { MessageDestination, TotoControllerConfig, TotoDelegate, TotoMessage, TotoMessageBus, UserContext, ValidationError } from "totoms";
 import { AgentsDataBucketAPI } from "../api/AgentsDataBucketAPI";
 import { EVENTS } from "../evt/Events";
 import { findTaskType, supportedTaskTypes } from "../util/TaskTypes";
+import { newTaskId } from "../util/TaskId";
 
 const ALLOWED_ENVELOPE_FIELDS = ["type", "payload"];
 const TASK_REQUESTED = EVENTS.taskRequested;
@@ -36,7 +36,7 @@ export class PostTask extends TotoDelegate<PostTaskRequest, PostTaskResponse> {
      * Starts the task.
      *
      * Steps:
-     * - mints a taskId
+     * - mints a taskId (YYYY.MM.DD-hash, see newTaskId)
      * - writes the Task File to the agents-data bucket, under the task type's prefix
      * - only then publishes the Task Message (type taskRequested, data { taskId }) on the task type's topic
      *
@@ -51,7 +51,7 @@ export class PostTask extends TotoDelegate<PostTaskRequest, PostTaskResponse> {
     async do(req: PostTaskRequest, userContext?: UserContext): Promise<PostTaskResponse> {
 
         const taskType = findTaskType(req.type)!;
-        const taskId = randomUUID();
+        const taskId = newTaskId(new Date());
 
         const taskFile = await this.getBucketAPI().writeTaskFile({ bucketPrefix: taskType.bucketPrefix, taskId, content: taskType.toTaskFile(taskId, req.payload) });
 
