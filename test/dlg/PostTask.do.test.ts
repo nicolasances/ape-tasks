@@ -118,14 +118,14 @@ describe("PostTask.do", () => {
         assert.deepStrictEqual(log, ["write", "publish"]);
     });
 
-    it("responds with the minted taskId (a UUID) and the Task File URI", async () => {
+    it("responds with the minted taskId (YYYY.MM.DD-hash) and the Task File URI", async () => {
 
         const log: string[] = [];
         const delegate = new PostTask(new FakeMessageBus({ log }) as unknown as TotoMessageBus, {} as TotoControllerConfig, new FakeAgentsDataBucket({ log }) as unknown as AgentsDataBucketAPI);
 
         const response = await postTask(delegate, codingBody);
 
-        assert.match(response.taskId, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+        assert.match(response.taskId, /^\d{4}\.\d{2}\.\d{2}-[0-9a-f]{8}$/);
         assert.strictEqual(response.taskFile, `gs://pid-agents-data/coder/${response.taskId}/task.json`);
     });
 
