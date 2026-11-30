@@ -3,6 +3,7 @@
  */
 export interface TaskType {
     bucketPrefix: string;                                       // Folder in the agents-data bucket where the agent reads its Task Files (e.g. "coder").
+    agentType: string;                                          // The agent that handles tasks of this type (e.g. "agent-coder"). Stored on the task record, never taken from the caller.
     topic: string;                                              // Logical name of the topic the Task Message is published on. Must match a topic in messageBusConfiguration.topics.
     validatePayload: (payload: any) => string[];                // Validates the request payload. Returns the list of problems, empty if the payload is valid.
     toTaskFile: (taskId: string, payload: any) => any;          // Builds the content of the Task File (task.json) from the minted taskId and a valid payload.
@@ -91,6 +92,7 @@ function toCodingTaskFile(taskId: string, payload: any): CodingTaskFile {
 const TASK_TYPES: { [type: string]: TaskType } = {
     coding: {
         bucketPrefix: "coder",
+        agentType: "agent-coder",
         topic: "agentCoderTasks",
         validatePayload: validateCodingPayload,
         toTaskFile: toCodingTaskFile,
