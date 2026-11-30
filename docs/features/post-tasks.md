@@ -68,10 +68,14 @@ owns their meaning.
    For `coding`: `gs://{GCP_PID}-agents-data/coder/{taskId}/task.json`, body
    `{ taskId, repoURL, issueURL, baseBranch? }`. Nothing added, nothing renamed: no `type`, no
    envelope. Always before step 6 (write-before-publish).
-6. **Publish the Task Message** through the totoms `TotoMessageBus` on the type's logical topic.
+6. **Insert the task record** in Mongo (collection `tasks`) with status `REQUESTED`, `taskType` from the request,
+   `agentType` from the registry entry (`coding` → `agent-coder`), `taskFile`, `createdAt` and empty `updates`.
+   After the Task File write and before the publish, so the record exists before any agent can report on it.
+   See [F02 §4.1](./F02-task-status-updates.md).
+7. **Publish the Task Message** through the totoms `TotoMessageBus` on the type's logical topic.
    For `coding`: logical topic `agentCoderTasks` → Pub/Sub topic `agentcodertasks` in `GCP_PID`.
    Toto envelope `type: "taskRequested"`, `id: taskId`, `data: { taskId }`.
-7. **Respond** `201 { taskId, taskFile }` (actually 200 with totoms 2.5.0, see §6).
+8. **Respond** `201 { taskId, taskFile }` (actually 200 with totoms 2.5.0, see §6).
 
 ### 3.1 Task-type registry
 
@@ -82,6 +86,7 @@ One map in code from task `type` to how that task is routed and validated:
 {
   coding: {
     bucketPrefix: "coder",
+    agentType: "agent-coder",       // stored on the task record
     topic: "agentCoderTasks",        // logical name, see §5
     validatePayload: (payload) => string[] /* list of problems, empty if valid */,
     toTaskFile: (taskId, payload) => ({ taskId, repoURL, issueURL, baseBranch? }),
@@ -90,15 +95,16 @@ One map in code from task `type` to how that task is routed and validated:
 ```
 
 Adding an agent later means adding one entry, plus its topic in the message bus configuration.
-No database, no Agent Registry (see [concept §8](../concept.md#8-not-doing-and-why)).
+No Agent Registry (see [concept §8](../concept.md#8-not-doing-and-why)).
 
 ### 3.2 Code layout (per `AGENTS.md`)
 
 | Piece | Where |
 |---|---|
 | TaskId minting | `src/util/TaskId.ts` (`newTaskId(now)`). |
-| Delegate `PostTask` | `src/dlg/PostTask.ts`. `parseRequest` does steps 1–3, `do` does steps 4–7. |
+| Delegate `PostTask` | `src/dlg/PostTask.ts`. `parseRequest` does steps 1–3, `do` does steps 4–8. |
 | Task-type registry | `src/util/TaskTypes.ts` (suggested). |
+| Task record | `src/model/Task.ts` and `src/store/TasksStore.ts` (all Mongo access). |
 | GCS writer | `src/api/AgentsDataBucketAPI.ts`. The only place that talks to the bucket. |
 | Topic wiring | `messageBusConfiguration.topics` in `src/index.ts`. |
 
@@ -120,7 +126,8 @@ No database, no Agent Registry (see [concept §8](../concept.md#8-not-doing-and-
 | Unknown top-level or payload field | 400 | `Unknown field: payload.repoUrl` |
 | Payload field missing, blank or wrong type | 400 | `payload.repoURL is required`, `payload.baseBranch must be a non-blank string` |
 | Several of the above | 400 | All problems in one response |
-| Task File write fails | 500 | Nothing published. |
+| Task File write fails | 500 | Nothing inserted, nothing published. |
+| Task record insert fails | 500 | Nothing published. An orphan `task.json` is left in GCS. |
 | Publish fails | **201** (known gap) | See §6. |
 
 Example of several problems in one response:
@@ -171,7 +178,8 @@ code can be written and unit-tested without them, but the end-to-end check in §
 - [ ] Unknown `type` → 400 naming the supported types.
 - [ ] Missing/blank/wrong-type fields and unknown fields (top-level and payload) → one 400
       listing every problem.
-- [ ] Task File write failure → 500 and nothing published.
+- [ ] Task File write failure → 500, nothing inserted and nothing published.
+- [ ] A `tasks` record (`status: REQUESTED`, `agentType: agent-coder`) is inserted after the Task File write and before the publish. Insert failure → 500 and nothing published.
 - [ ] Unit tests cover the validation rules and the registry lookup.
 - [ ] In dev (once the `toto-terra` prerequisite is applied): a POST produces `task.json` and a
       message that `agent-coder` picks up and runs.
@@ -180,6 +188,6 @@ code can be written and unit-tested without them, but the end-to-end check in §
 
 - Task types other than `coding`.
 - Surfacing publish failures as 500 (§6).
-- Status, listing, cancellation (`GET /tasks/...`).
+- Reading and listing status (`GET /tasks/...`) and cancellation. Recording status is [F02](./F02-task-status-updates.md).
 - Duplicate protection.
 - The `toto-terra` infra changes (separate issue).
