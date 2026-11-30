@@ -3,6 +3,8 @@ import { Request } from "express";
 import { MessageDestination, TotoControllerConfig, TotoMessage, TotoMessageBus } from "totoms";
 import { AgentsDataBucketAPI, WriteTaskFileInput } from "../../src/api/AgentsDataBucketAPI";
 import { PostTask } from "../../src/dlg/PostTask";
+import { TasksStore } from "../../src/store/TasksStore";
+import { FakeTasksStore } from "../store/FakeTasksStore";
 
 /**
  * Fake bucket that records the Task Files written, and the order of operations in a shared log.
@@ -72,7 +74,7 @@ describe("PostTask.do", () => {
 
         const log: string[] = [];
         const bucket = new FakeAgentsDataBucket({ log });
-        const delegate = new PostTask(new FakeMessageBus({ log }) as unknown as TotoMessageBus, {} as TotoControllerConfig, bucket as unknown as AgentsDataBucketAPI);
+        const delegate = new PostTask(new FakeMessageBus({ log }) as unknown as TotoMessageBus, {} as TotoControllerConfig, { bucketAPI: bucket as unknown as AgentsDataBucketAPI, tasksStore: new FakeTasksStore({ log }) as unknown as TasksStore });
 
         const response = await postTask(delegate, codingBody);
 
@@ -86,7 +88,7 @@ describe("PostTask.do", () => {
 
         const log: string[] = [];
         const bucket = new FakeAgentsDataBucket({ log });
-        const delegate = new PostTask(new FakeMessageBus({ log }) as unknown as TotoMessageBus, {} as TotoControllerConfig, bucket as unknown as AgentsDataBucketAPI);
+        const delegate = new PostTask(new FakeMessageBus({ log }) as unknown as TotoMessageBus, {} as TotoControllerConfig, { bucketAPI: bucket as unknown as AgentsDataBucketAPI, tasksStore: new FakeTasksStore({ log }) as unknown as TasksStore });
 
         await postTask(delegate, { type: "coding", payload: { repoURL: "r", issueURL: "i", baseBranch: "develop" } });
 
@@ -97,7 +99,7 @@ describe("PostTask.do", () => {
 
         const log: string[] = [];
         const bus = new FakeMessageBus({ log });
-        const delegate = new PostTask(bus as unknown as TotoMessageBus, {} as TotoControllerConfig, new FakeAgentsDataBucket({ log }) as unknown as AgentsDataBucketAPI);
+        const delegate = new PostTask(bus as unknown as TotoMessageBus, {} as TotoControllerConfig, { bucketAPI: new FakeAgentsDataBucket({ log }) as unknown as AgentsDataBucketAPI, tasksStore: new FakeTasksStore({ log }) as unknown as TasksStore });
 
         const response = await postTask(delegate, codingBody);
 
@@ -108,20 +110,20 @@ describe("PostTask.do", () => {
         assert.deepStrictEqual(bus.published[0].message.data, { taskId: response.taskId });
     });
 
-    it("writes the Task File before publishing the message", async () => {
+    it("writes the Task File, then inserts the task record, then publishes the message", async () => {
 
         const log: string[] = [];
-        const delegate = new PostTask(new FakeMessageBus({ log }) as unknown as TotoMessageBus, {} as TotoControllerConfig, new FakeAgentsDataBucket({ log }) as unknown as AgentsDataBucketAPI);
+        const delegate = new PostTask(new FakeMessageBus({ log }) as unknown as TotoMessageBus, {} as TotoControllerConfig, { bucketAPI: new FakeAgentsDataBucket({ log }) as unknown as AgentsDataBucketAPI, tasksStore: new FakeTasksStore({ log }) as unknown as TasksStore });
 
         await postTask(delegate, codingBody);
 
-        assert.deepStrictEqual(log, ["write", "publish"]);
+        assert.deepStrictEqual(log, ["write", "insert", "publish"]);
     });
 
     it("responds with the minted taskId (YYYY.MM.DD-hash) and the Task File URI", async () => {
 
         const log: string[] = [];
-        const delegate = new PostTask(new FakeMessageBus({ log }) as unknown as TotoMessageBus, {} as TotoControllerConfig, new FakeAgentsDataBucket({ log }) as unknown as AgentsDataBucketAPI);
+        const delegate = new PostTask(new FakeMessageBus({ log }) as unknown as TotoMessageBus, {} as TotoControllerConfig, { bucketAPI: new FakeAgentsDataBucket({ log }) as unknown as AgentsDataBucketAPI, tasksStore: new FakeTasksStore({ log }) as unknown as TasksStore });
 
         const response = await postTask(delegate, codingBody);
 
@@ -132,7 +134,7 @@ describe("PostTask.do", () => {
     it("mints a different taskId for each request", async () => {
 
         const log: string[] = [];
-        const delegate = new PostTask(new FakeMessageBus({ log }) as unknown as TotoMessageBus, {} as TotoControllerConfig, new FakeAgentsDataBucket({ log }) as unknown as AgentsDataBucketAPI);
+        const delegate = new PostTask(new FakeMessageBus({ log }) as unknown as TotoMessageBus, {} as TotoControllerConfig, { bucketAPI: new FakeAgentsDataBucket({ log }) as unknown as AgentsDataBucketAPI, tasksStore: new FakeTasksStore({ log }) as unknown as TasksStore });
 
         const first = await postTask(delegate, codingBody);
         const second = await postTask(delegate, codingBody);
@@ -144,10 +146,50 @@ describe("PostTask.do", () => {
 
         const log: string[] = [];
         const bus = new FakeMessageBus({ log });
-        const delegate = new PostTask(bus as unknown as TotoMessageBus, {} as TotoControllerConfig, new FakeAgentsDataBucket({ log, failWith: new Error("403 Forbidden") }) as unknown as AgentsDataBucketAPI);
+        const delegate = new PostTask(bus as unknown as TotoMessageBus, {} as TotoControllerConfig, { bucketAPI: new FakeAgentsDataBucket({ log, failWith: new Error("403 Forbidden") }) as unknown as AgentsDataBucketAPI, tasksStore: new FakeTasksStore({ log }) as unknown as TasksStore });
 
         await assert.rejects(postTask(delegate, codingBody), /403 Forbidden/);
 
         assert.strictEqual(bus.published.length, 0);
+    });
+
+    it("inserts a REQUESTED task record with the agentType taken from the registry", async () => {
+
+        const log: string[] = [];
+        const store = new FakeTasksStore({ log });
+        const delegate = new PostTask(new FakeMessageBus({ log }) as unknown as TotoMessageBus, {} as TotoControllerConfig, { bucketAPI: new FakeAgentsDataBucket({ log }) as unknown as AgentsDataBucketAPI, tasksStore: store as unknown as TasksStore });
+
+        const response = await postTask(delegate, codingBody);
+
+        assert.strictEqual(store.tasks.length, 1);
+        assert.strictEqual(store.tasks[0].taskId, response.taskId);
+        assert.strictEqual(store.tasks[0].taskType, "coding");
+        assert.strictEqual(store.tasks[0].agentType, "agent-coder");
+        assert.strictEqual(store.tasks[0].taskFile, response.taskFile);
+        assert.strictEqual(store.tasks[0].status, "REQUESTED");
+        assert.ok(store.tasks[0].createdAt instanceof Date);
+        assert.deepStrictEqual(store.tasks[0].updates, []);
+    });
+
+    it("fails and publishes nothing when the task record insert fails", async () => {
+
+        const log: string[] = [];
+        const bus = new FakeMessageBus({ log });
+        const delegate = new PostTask(bus as unknown as TotoMessageBus, {} as TotoControllerConfig, { bucketAPI: new FakeAgentsDataBucket({ log }) as unknown as AgentsDataBucketAPI, tasksStore: new FakeTasksStore({ log, failWith: new Error("mongo down") }) as unknown as TasksStore });
+
+        await assert.rejects(postTask(delegate, codingBody), /mongo down/);
+
+        assert.strictEqual(bus.published.length, 0);
+    });
+
+    it("inserts no task record when the Task File write fails", async () => {
+
+        const log: string[] = [];
+        const store = new FakeTasksStore({ log });
+        const delegate = new PostTask(new FakeMessageBus({ log }) as unknown as TotoMessageBus, {} as TotoControllerConfig, { bucketAPI: new FakeAgentsDataBucket({ log, failWith: new Error("403 Forbidden") }) as unknown as AgentsDataBucketAPI, tasksStore: store as unknown as TasksStore });
+
+        await assert.rejects(postTask(delegate, codingBody), /403 Forbidden/);
+
+        assert.strictEqual(store.tasks.length, 0);
     });
 });

@@ -1,8 +1,8 @@
 # Feature: `POST /tasks/{taskId}/updates` — agents report task status
 
-![Status](https://img.shields.io/badge/status-to%20do-lightgrey?style=flat-square)
+![Status](https://img.shields.io/badge/status-implemented-brightgreen?style=flat-square)
 
-> Status: specified, not implemented. Written 2026-11-29.
+> Status: implemented (issue #7). Written 2026-11-29.
 > Builds on [`POST /tasks`](./post-tasks.md) and changes it (§4.1). Reverses the "no status
 > tracking, no Mongo" decision in [concept §1.4 and §8](../concept.md#8-not-doing-and-why).
 

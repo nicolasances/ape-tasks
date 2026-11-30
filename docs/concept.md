@@ -50,7 +50,8 @@ POST /tasks  { type: "coding", payload: { repoURL, issueURL, baseBranch? } }  �
 ```
 
 That's the whole service. It's a **front door**, not an orchestrator. It doesn't start
-jobs, track status, retry, or know what a repository is. Pub/Sub and its dead-letter
+jobs, retry, or know what a repository is. It does keep a status record per task in Mongo, which
+agents update through `POST /tasks/{taskId}/updates` (see [F02](./features/F02-task-status-updates.md)). Pub/Sub and its dead-letter
 policy handle delivery and retries. `agent-coder` handles everything after that.
 
 ### 1.2 Who is it for?
@@ -72,7 +73,7 @@ and without remembering per-environment bucket, topic and project names.
 
 ### 1.4 Out of scope (v1)
 
-- Task status, listing, or cancellation.
+- Reading and listing task status (`GET /tasks/...`), and cancellation. Recording status is in scope, see [F02](./features/F02-task-status-updates.md).
 - Multiple agent types. The request carries a `type`, but `coding` (→ `agent-coder`) is the only one supported.
 - Duplicate protection for the same issue.
 - Launching or scaling the agent. That's KEDA's job.
@@ -228,7 +229,7 @@ Exactly `agent-coder`'s `TaskSpec` wire format. Nothing added, nothing renamed:
 | `GCP_PID` | env | Toto project. Derives the bucket `{GCP_PID}-agents-data`. |
 | `HYPERSCALER` | env | `gcp`. |
 | Task Topic name | Secret Manager secret, per totoms `MessageBusConfiguration.topics[].secret` | `agentcodertasks`, in `GCP_PID`. The secret doesn't exist yet in `toto-terra`. |
-| Mongo | none | `getMongoSecretNames()` returns `null`. |
+| Mongo | Secrets `ape-tasks-mongo-user` / `ape-tasks-mongo-pswd` (`getMongoSecretNames()`) | Database `apetasks`, collection `tasks`: one record per task, created by `POST /tasks`, updated by `POST /tasks/{taskId}/updates`. Secrets come from nicolasances/toto-terra#62. |
 
 ### 4.6 IAM (service's workload identity)
 
@@ -293,10 +294,9 @@ Exactly `agent-coder`'s `TaskSpec` wire format. Nothing added, nothing renamed:
 
 ## 8. Not Doing (and Why)
 
-- **`GET /tasks/{taskId}` / status tracking.** The goal is fire-and-forget. GCS already holds
-  `task-output.json` and `trace.json` per task. A status endpoint brings back a database and
-  every failure-window question `gale-ms-dispatcher` had to document.
-- **Mongo.** Nothing to index without a status endpoint. The Task File is the record.
+- **`GET /tasks/{taskId}` / listing.** Status is now recorded in Mongo (F02, which reverses the
+  earlier "fire-and-forget, no Mongo" decision so tasks can later be listed and filtered by status),
+  but reading it back is a separate feature.
 - **Agent Registry / `/agents/{id}/tasks`.** There's one agent. A registry for one row is
   ceremony. The request's `type` selects the agent through a map in code (see §9).
 - **Launching jobs.** KEDA scales from the subscription backlog. Calling the Kubernetes API
@@ -316,7 +316,7 @@ Exactly `agent-coder`'s `TaskSpec` wire format. Nothing added, nothing renamed:
 
 - **Issue-only input** — `POST /tasks { issueURL }`, with `repoURL` derived. One field per curl.
 - **Multiple agents** — add an entry to the task-type registry (the request's `type` already selects the agent, see [docs/features/post-tasks.md](./features/post-tasks.md)). No URL change.
-- **Status** — `GET /tasks/{taskId}` reading `task-output.json` straight from GCS. No database needed.
+- **Status** — `GET /tasks/{taskId}` and `GET /tasks`, reading the Mongo task records written by F02.
 - **GitHub trigger** — a label on an issue calls `POST /tasks` via an Action or webhook.
 - **Duplicate guard** — deterministic taskId per issue, 409 if `task.json` exists, `force: true` to re-run.
 - **Skills ref per task** — once `agent-coder` supports pinned skills (its §3.5), pass the ref through the Task File.

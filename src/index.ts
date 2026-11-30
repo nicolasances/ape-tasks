@@ -1,6 +1,7 @@
 import { getHyperscalerConfiguration, SupportedHyperscalers, TotoMicroservice, TotoMicroserviceConfiguration } from 'totoms';
 import { ControllerConfig } from "./Config";
 import { PostTask } from './dlg/PostTask';
+import { PostTaskUpdate } from './dlg/PostTaskUpdate';
 
 const config: TotoMicroserviceConfiguration = {
     serviceName: "ape-tasks",
@@ -13,6 +14,7 @@ const config: TotoMicroserviceConfiguration = {
     apiConfiguration: {
         apiEndpoints: [
             { method: 'POST', path: '/tasks', delegate: PostTask },
+            { method: 'POST', path: '/tasks/:taskId/updates', delegate: PostTaskUpdate },
         ],
         apiOptions: { noCorrelationId: true }
     },
