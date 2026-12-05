@@ -14,7 +14,7 @@ const config: TotoMicroserviceConfiguration = {
     apiConfiguration: {
         apiEndpoints: [
             { method: 'POST', path: '/tasks', delegate: PostTask },
-            { method: 'POST', path: '/tasks/:taskId/updates', delegate: PostTaskUpdate },
+            { method: 'POST', path: '/tasks/:taskId/updates', delegate: PostTaskUpdate, options: { scopes: ["task:update"] } },
         ],
         apiOptions: { noCorrelationId: true }
     },
