@@ -1,5 +1,6 @@
 import { AgentEvent, ArchivedEvent } from "../../src/model/AgentEvent";
 import { FakeTaskEventsReader } from "./FakeTaskEventsReader";
+import { isEntryIdAfter } from "../../src/util/EntryId";
 import { AppendEventsInput, AppendEventsResult } from "../../src/store/TaskEventsStore";
 
 /**
@@ -48,6 +49,15 @@ export class FakeTaskEventsStore {
         if (this.readFailWith) throw this.readFailWith;
 
         return (this.streams[taskId] ?? []).map(entry => ({ entryId: entry.entryId, ...entry.event }));
+    }
+
+    async findEventsAfter(input: { taskId: string, afterEntryId: string, limit: number }): Promise<ArchivedEvent[] | null> {
+
+        if (this.readFailWith) throw this.readFailWith;
+
+        if (!(input.taskId in this.streams)) return null;
+
+        return (await this.findAllEvents(input.taskId)).filter(e => isEntryIdAfter(e.entryId, input.afterEntryId)).slice(0, input.limit);
     }
 
     async openReader(input: { taskId: string }): Promise<FakeTaskEventsReader> {

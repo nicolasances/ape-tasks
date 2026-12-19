@@ -85,6 +85,24 @@ export class TaskEventsStore {
     }
 
     /**
+     * Reads a page of a task's stream, after a cursor: XRANGE (cursor + COUNT limit.
+     *
+     * @param {FindEventsAfterInput} input - the task, the cursor and the page size
+     *
+     * @returns {Promise<ArchivedEvent[] | null>} up to limit events after the cursor, oldest first, empty if there are none. Null if the stream does not exist (never written, or expired).
+     */
+    async findEventsAfter(input: FindEventsAfterInput): Promise<ArchivedEvent[] | null> {
+
+        const key = eventsKey(input.taskId);
+
+        if (!await this.redis.exists(key)) return null;
+
+        const entries = await this.redis.xrange(key, `(${input.afterEntryId}`, "+", "COUNT", input.limit);
+
+        return entries.map(toArchivedEvent);
+    }
+
+    /**
      * Opens a reader that follows a task's stream.
      *
      * The reader has its own Valkey connection (a duplicate of the main client), because a blocking read holds its connection while it waits. The caller must close the reader.
@@ -196,6 +214,12 @@ export interface TaskEventsStoreInput {
 
 export interface OpenReaderInput {
     taskId: string;                 // The task whose stream is followed.
+}
+
+export interface FindEventsAfterInput {
+    taskId: string;                 // The task whose stream is read.
+    afterEntryId: string;           // The cursor: only entries strictly after it are returned. "0-0" for the beginning.
+    limit: number;                  // Most events returned.
 }
 
 export interface TaskEventsReaderInput {
