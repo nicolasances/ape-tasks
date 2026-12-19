@@ -2,7 +2,7 @@
 
 ![Status](https://img.shields.io/badge/status-in%20progress-yellow?style=flat-square)
 
-> Status: in progress. Written 2026-12-07. `POST /events` implemented ([#11](https://github.com/nicolasances/ape-tasks/issues/11)); `GET /stream` (#12) and the archive with `GET /events` (#13) to do.
+> Status: in progress. Written 2026-12-07. `POST /events` implemented ([#11](https://github.com/nicolasances/ape-tasks/issues/11)); `GET /stream` implemented ([#12](https://github.com/nicolasances/ape-tasks/issues/12)); the archive with `GET /events` (#13) to do.
 > Infrastructure prerequisite: [toto-terra-gke#21](https://github.com/nicolasances/toto-terra-gke/issues/21) (GKE-hosted Valkey).
 > Independent of [F02 task status updates](./F02-task-status-updates.md): this feature never reads or writes task status.
 
@@ -285,7 +285,7 @@ Fields per `kind`:
 | TD-05 | **ape-tasks is the only Valkey client.** Agents POST over HTTP. | Agents keep a single HTTP dependency (already needed for F02). Validation, auth and the event format live in one place. Valkey stays reachable from ape-tasks only (NetworkPolicy). |
 | TD-06 | **Block-level events, no token deltas.** | Blocks arrive fast enough to feel live. Deltas would multiply the event count by roughly 100 for no post-mortem value. |
 | TD-07 | **Harness-agnostic event kinds**, mapped by each harness adapter. | More agent types are coming. The dashboard and this service must not depend on Claude Code's output format. |
-| TD-08 | **SSE through totoms `streamGET(..., { sseEndpoint: true })`**, with the delegate watching for client disconnects itself. | totoms already supports streamed responses. It doesn't propagate disconnects, so the delegate must, or Valkey connections leak. To check during implementation: whether `TotoMicroservice`'s `apiEndpoints` config can register a `streamGET` route, or the controller has to be used directly. |
+| TD-08 | **SSE through totoms `streamGET(..., { sseEndpoint: true })`**, with the delegate watching for client disconnects itself. | totoms already supports streamed responses. It doesn't propagate disconnects, so the delegate must, or Valkey connections leak. **Checked (totoms 2.6.0):** `apiConfiguration.streamEndpoints` registers a `streamGET` route, so the controller is not needed (`{ method: 'GET', path, delegate, options: { sseEndpoint: true } }`). Limits found: the delegate's `do()` gets only what `parseRequest(req)` returned, so the disconnect is watched there, on `req.res` (on `req` itself, `close` fires as soon as the request is read); and `streamGET` answers any error other than code 400 with a 500, so an unknown task is a 500 here, not the 404 of SC-04, and a rejected token (401/403) isn't caught by `streamGET`. Both need a fix in totoms. |
 | TD-09 | **Duplicates dropped by `(runId, seq)` in one Lua script per batch.** | Agents retry on 5xx, so a batch can arrive twice. Server-assigned entry ids can't detect that by themselves. |
 | TD-10 | **Sliding 7-day TTL plus `allkeys-lru`**, with GCS as the long-term archive. | Valkey stays small and self-cleaning. Nothing in it needs to live long. |
 | TD-11 | **Header auth only for SSE**; the dashboard uses a fetch-based SSE client. | `EventSource` can't send headers, and query-string tokens end up in logs. |

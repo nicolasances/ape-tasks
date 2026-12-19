@@ -1,4 +1,5 @@
 import { AgentEvent } from "../../src/model/AgentEvent";
+import { FakeTaskEventsReader } from "./FakeTaskEventsReader";
 import { AppendEventsInput, AppendEventsResult } from "../../src/store/TaskEventsStore";
 
 /**
@@ -9,6 +10,8 @@ export class FakeTaskEventsStore {
     streams: { [taskId: string]: { entryId: string, event: AgentEvent }[] } = {};      // Appended entries, by task.
     lastSeqs: { [key: string]: number } = {};                                           // Last accepted seq, by "taskId/runId".
     failWith?: Error;                                                                   // If set, appendEvents fails with this error.
+
+    reader: FakeTaskEventsReader = new FakeTaskEventsReader([]);                        // The reader handed out by openReader.
 
     private counter = 0;                                                                // Used to mint increasing entry ids.
 
@@ -37,5 +40,10 @@ export class FakeTaskEventsStore {
         }
 
         return result;
+    }
+
+    async openReader(input: { taskId: string }): Promise<FakeTaskEventsReader> {
+
+        return this.reader;
     }
 }

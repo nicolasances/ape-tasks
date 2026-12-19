@@ -13,6 +13,7 @@ It runs on both Cloud Run and GKE. Every push to a `feature/**` branch deploys t
 - [Feature: `POST /tasks`](./docs/features/post-tasks.md): start an agent task with a `{ type, payload }` request. Only `coding` tasks for now.
 - [Feature: `POST /tasks/{taskId}/updates`](./docs/features/F02-task-status-updates.md): agents report task status (`STARTED`, `ERRORED`, `COMPLETED`), kept in a Mongo task record.
 - [API endpoints](./docs/interfaces/api-endpoints.md): the REST endpoints the service exposes.
+  - [Following a task's event stream with curl and Postman](./docs/interfaces/api-endpoints.md#following-a-stream-by-hand)
 - [Deploying on GKE and Cloud Run](./docs/gke/main.md): how the service is built, deployed and rolled back.
 
 ## Development

@@ -6,6 +6,8 @@ All paths are relative to the service's base path `/apetasks`.
   - [POST /tasks](#post-tasks)
   - [POST /tasks/{taskId}/updates](#post-taskstaskidupdates)
   - [POST /tasks/{taskId}/events](#post-taskstaskidevents)
+  - [GET /tasks/{taskId}/stream](#get-taskstaskidstream)
+    - [Following a stream by hand](#following-a-stream-by-hand)
 
 ## Tasks
 | Method | Endpoint | Description |
@@ -13,6 +15,7 @@ All paths are relative to the service's base path `/apetasks`.
 | POST | `/tasks` | Starts an agent task: writes the Task File and publishes the Task Message on the agent's queue. Also creates the task record in Mongo (`REQUESTED`). |
 | POST | `/tasks/{taskId}/updates` | An agent reports a status change (`STARTED`, `ERRORED`, `COMPLETED`) for a task. |
 | POST | `/tasks/{taskId}/events` | An agent appends a batch of reasoning events (thinking, text, tool calls and results, run start and end) to the task's stream in Valkey. |
+| GET | `/tasks/{taskId}/stream` | Follows a task's events live over SSE: catches up from `Last-Event-ID`, then tails the stream. |
 
 ### POST /tasks
 **Used for:** starting an agent task with one HTTP call, instead of writing `task.json` to GCS and publishing on Pub/Sub by hand. The request's `type` selects the agent (v1: `coding` → `agent-coder`) and `payload` carries the task-specific data. Full behaviour, validation rules and errors: [docs/features/post-tasks.md](../features/post-tasks.md).
@@ -73,3 +76,56 @@ Rules: 1–200 events per batch, each event at most 32 KB serialized, and events
 Events whose `seq` is not above the last accepted `seq` of their run are dropped and counted in `duplicates`, so a retried batch is harmless. `lastEntryId` is `null` when nothing was appended.
 
 Errors: 400 for invalid requests (every problem in one message, nothing appended; agents don't retry), 404 for an unknown `taskId`, 500 when Valkey is unavailable (nothing appended; agents may retry). Success is 200. Requires the scope `task:events:write`.
+
+### GET /tasks/{taskId}/stream
+**Used for:** following an agent live (the dashboard). Late joiners get everything from the start, and a client that reconnects with `Last-Event-ID` gets no gap and no duplicate. Spec: [F03 §4.3 and §5.2](../features/F03-agent-reasoning-stream.md).
+
+**Request & Response:** `GetTaskEventStreamRequest` in [`src/dlg/GetTaskEventStream.ts`](../../src/dlg/GetTaskEventStream.ts). The response is `text/event-stream`; each event is one frame:
+
+```
+id: 1733566503004-0
+event: agent-event
+data: {"runId":"5f0c…","seq":42,"ts":"2026-12-07T10:15:03.004Z","kind":"tool_call","toolCallId":"toolu_01…","name":"Read","input":{"file_path":"src/index.ts"}}
+
+```
+
+- `id` is the stream entry id. A client that reconnects sends the last one it saw in the `Last-Event-ID` header and receives only later events. Without it, the stream starts from the beginning.
+- `: ping` comment lines are sent every 15 s when the stream is idle.
+- A task with no events yet is not an error: the server waits for the first one.
+- `run.ended` does not close the stream: the client decides when to stop. A stream whose keys have expired in Valkey is not replayed here (use `GET /tasks/{taskId}/events`).
+- Each connected client holds one Valkey connection, released when the client disconnects.
+- Auth: the standard Toto JWT in the `Authorization` header, **header only**. The browser's `EventSource` can't set headers, so a fetch-based SSE client is needed. There is no query-string token (it would end up in logs). No scope is defined for this endpoint, so API keys are refused: only user tokens can follow a stream.
+- Errors: 400 for a malformed `Last-Event-ID`. An unknown `taskId` is answered with a 500 by totoms 2.6.0 instead of the specified 404 (see TD-08 in the feature spec).
+
+#### Following a stream by hand
+Placeholders: `$APE_TASKS_URL` is the service's base URL and `$TOKEN` is a **user** JWT (API keys are refused).
+
+**curl**
+
+```bash
+curl -N -H "Authorization: Bearer $TOKEN" "$APE_TASKS_URL/apetasks/tasks/<taskId>/stream"
+```
+
+- `-N` turns off curl's output buffering, so frames show up as they arrive.
+- To resume, add `-H "Last-Event-ID: <last id seen>"`. Only later events are sent.
+- You see `agent-event` frames (`id:` / `event:` / `data:`), and a `: ping` comment every 15 s when the stream is idle.
+- The stream stays open after `run.ended`. Stop it with Ctrl-C.
+
+**Postman**
+
+Postman (v10.10 or later) shows `text/event-stream` responses live, according to [Postman's announcement](https://blog.postman.com/support-for-server-sent-events/) and its [response docs](https://learning.postman.com/docs/sending-requests/response-data/responses/). This has **not** been checked in a real Postman client against this endpoint yet. If it doesn't work for you, use curl.
+
+1. Create a `GET` request to `{{url}}/apetasks/tasks/<taskId>/stream`.
+2. Add the header `Authorization: Bearer {{token}}`.
+3. Optional: add `Last-Event-ID: <last id seen>` to receive only later events.
+4. Send. Postman detects the event stream and lists the events in the response section, where you can open and search them. No other setup is needed.
+5. Cancel the request to stop. Postman is for inspecting a stream, not following long runs: prefer curl for those.
+
+**What can go wrong**
+
+- Unknown `taskId`: answered with a 500, not a 404 (totoms 2.6.0). See TD-08 in [F03](../features/F03-agent-reasoning-stream.md).
+- Bad or missing token: the request may hang instead of answering 401/403, because totoms 2.6.0 doesn't handle the auth rejection (TD-08). If it hangs, check the token first.
+- API key: refused, because no scope is defined for this endpoint (TD-11).
+- Malformed `Last-Event-ID`: 400.
+
+Update this list when totoms is fixed.
