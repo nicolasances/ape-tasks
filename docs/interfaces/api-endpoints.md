@@ -8,6 +8,7 @@ All paths are relative to the service's base path `/apetasks`.
   - [POST /tasks/{taskId}/events](#post-taskstaskidevents)
   - [GET /tasks/{taskId}/stream](#get-taskstaskidstream)
     - [Following a stream by hand](#following-a-stream-by-hand)
+  - [GET /tasks/{taskId}/events](#get-taskstaskidevents)
 
 ## Tasks
 | Method | Endpoint | Description |
@@ -16,6 +17,7 @@ All paths are relative to the service's base path `/apetasks`.
 | POST | `/tasks/{taskId}/updates` | An agent reports a status change (`STARTED`, `ERRORED`, `COMPLETED`) for a task. |
 | POST | `/tasks/{taskId}/events` | An agent appends a batch of reasoning events (thinking, text, tool calls and results, run start and end) to the task's stream in Valkey. |
 | GET | `/tasks/{taskId}/stream` | Follows a task's events live over SSE: catches up from `Last-Event-ID`, then tails the stream. |
+| GET | `/tasks/{taskId}/events` | Reads a task's events after a cursor, from Valkey while the stream exists and from the GCS archive afterwards. |
 
 ### POST /tasks
 **Used for:** starting an agent task with one HTTP call, instead of writing `task.json` to GCS and publishing on Pub/Sub by hand. The request's `type` selects the agent (v1: `coding` → `agent-coder`) and `payload` carries the task-specific data. Full behaviour, validation rules and errors: [docs/features/post-tasks.md](../features/post-tasks.md).
@@ -77,6 +79,8 @@ Events whose `seq` is not above the last accepted `seq` of their run are dropped
 
 Errors: 400 for invalid requests (every problem in one message, nothing appended; agents don't retry), 404 for an unknown `taskId`, 500 when Valkey is unavailable (nothing appended; agents may retry). Success is 200. Requires the scope `task:events:write`.
 
+**Archive:** when the batch contains a `run.ended` event, once the append has succeeded the whole task stream is written to `events.json` in the task's folder (see [concept.md](../concept.md)), overwriting the previous one, so it holds every run of the task so far. A failing archive is logged and does not fail the request: the stream stays in Valkey for 7 days. A run that never sends `run.ended` (e.g. an OOM-killed pod) is not archived (F03 OQ-01).
+
 ### GET /tasks/{taskId}/stream
 **Used for:** following an agent live (the dashboard). Late joiners get everything from the start, and a client that reconnects with `Last-Event-ID` gets no gap and no duplicate. Spec: [F03 §4.3 and §5.2](../features/F03-agent-reasoning-stream.md).
 
@@ -129,3 +133,30 @@ Postman (v10.10 or later) shows `text/event-stream` responses live, according to
 - Malformed `Last-Event-ID`: 400.
 
 Update this list when totoms is fixed.
+
+### GET /tasks/{taskId}/events
+**Used for:** reading what an agent did after the fact (post-mortem of a failed or odd run), and for clients that prefer polling over SSE. Spec: [F03 §3 and §4.5](../features/F03-agent-reasoning-stream.md).
+
+**Request & Response:** `GetTaskEventsRequest` and `GetTaskEventsResponse` in [`src/dlg/GetTaskEvents.ts`](../../src/dlg/GetTaskEvents.ts).
+
+`GET /apetasks/tasks/{taskId}/events?after={entryId}&limit={n}`
+
+| Param | Required | Rule |
+|---|---|---|
+| `after` | no | An entry id (`{ms}-{seq}`). Only events after it are returned. Absent: from the beginning. |
+| `limit` | no | Integer from 1 to 1000. Default 500. |
+
+```json
+// Response
+{
+  "source": "live",
+  "events": [ { "entryId": "1733566502120-0", "runId": "5f0c…", "seq": 41, "ts": "2026-12-07T10:15:02.120Z", "kind": "thinking", "text": "The issue asks for…" } ],
+  "next": "1733566502120-0"
+}
+```
+
+- Events are oldest first. `next` is the entry id of the last returned event, to pass as `after` in the next call, or `null` when there is nothing after the cursor.
+- Read order: if the task's stream exists in Valkey, it is read (`source: "live"`). Otherwise, if `events.json` exists in the task's GCS folder, it is read (`source: "archive"`). Otherwise the answer is `events: []`, with `source: "archive"`.
+- Archived events keep their entry ids, so a cursor stays valid when the source changes from `live` to `archive`.
+- Errors: 400 for an invalid `after` or `limit`, 404 for an unknown `taskId`, 500 when Valkey or GCS is unavailable. Success is 200.
+- Auth: the standard Toto JWT. No scope is defined for this endpoint.

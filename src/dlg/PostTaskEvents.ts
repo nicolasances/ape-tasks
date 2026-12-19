@@ -1,9 +1,12 @@
 import { Request } from "express";
 import { TotoControllerConfig, TotoDelegate, TotoMessageBus, UserContext, ValidationError } from "totoms";
+import { AgentsDataBucketAPI } from "../api/AgentsDataBucketAPI";
 import { ControllerConfig } from "../Config";
 import { AgentEvent, validateAgentEvent } from "../model/AgentEvent";
+import { Task } from "../model/Task";
 import { TaskEventsStore } from "../store/TaskEventsStore";
 import { TasksStore } from "../store/TasksStore";
+import { findTaskType } from "../util/TaskTypes";
 
 const MAX_EVENTS = 200;                     // Most events in one batch.
 const MAX_BODY_BYTES = 512 * 1024;          // Largest request body, serialized.
@@ -19,6 +22,7 @@ export class PostTaskEvents extends TotoDelegate<PostTaskEventsRequest, PostTask
 
     private tasksStore?: TasksStore;                // Store of the task records, read only to check the task exists. Created on first use unless one is injected.
     private taskEventsStore?: TaskEventsStore;      // Store of the task streams. Created on first use unless one is injected.
+    private bucketAPI?: AgentsDataBucketAPI;        // Client for the agents-data bucket, where the events are archived. Created on first use unless one is injected.
 
     /**
      * The constructor signature is dictated by totoms, which instantiates delegates with (messageBus, config).
@@ -33,6 +37,7 @@ export class PostTaskEvents extends TotoDelegate<PostTaskEventsRequest, PostTask
 
         this.tasksStore = dependencies?.tasksStore;
         this.taskEventsStore = dependencies?.taskEventsStore;
+        this.bucketAPI = dependencies?.bucketAPI;
     }
 
     /**
@@ -41,6 +46,7 @@ export class PostTaskEvents extends TotoDelegate<PostTaskEventsRequest, PostTask
      * Steps:
      * - checks the task exists (404 if not). Its status is not looked at.
      * - appends the batch atomically, dropping events already accepted for their run. A store failure propagates (500): the agent may retry.
+     * - if the batch contains a run.ended event, archives the whole task stream to GCS once the append has succeeded. A failing archive is logged and does not fail the request.
      *
      * @param {PostTaskEventsRequest} req - the validated request
      * @param {UserContext} userContext - the caller
@@ -55,7 +61,42 @@ export class PostTaskEvents extends TotoDelegate<PostTaskEventsRequest, PostTask
 
         const result = await (await this.getTaskEventsStore()).appendEvents({ taskId: req.taskId, events: req.events });
 
+        if (req.events.some(event => event.kind === "run.ended")) await this.archiveEvents(task);
+
         return { appended: result.appended, duplicates: result.duplicates, lastEntryId: result.lastEntryId };
+    }
+
+    /**
+     * Writes the whole stream of the task to its events.json, replacing the previous archive.
+     *
+     * Best-effort: a failure is logged and swallowed, as the stream stays in Valkey and the next run.ended archives it again.
+     *
+     * @param {Task} task - the task whose stream is archived
+     */
+    private async archiveEvents(task: Task): Promise<void> {
+
+        try {
+
+            const events = await (await this.getTaskEventsStore()).findAllEvents(task.taskId);
+
+            await this.getBucketAPI().writeEventsFile({ bucketPrefix: findTaskType(task.taskType)!.bucketPrefix, taskId: task.taskId, events });
+
+        } catch (error) {
+
+            console.error(`Archiving the events of task ${task.taskId} failed: ${(error as Error).message}`);
+        }
+    }
+
+    /**
+     * Returns the agents-data bucket client, creating it from GCP_PID on first use.
+     *
+     * @returns {AgentsDataBucketAPI} the bucket client
+     */
+    private getBucketAPI(): AgentsDataBucketAPI {
+
+        if (!this.bucketAPI) this.bucketAPI = new AgentsDataBucketAPI({ projectId: process.env.GCP_PID ?? "" });
+
+        return this.bucketAPI;
     }
 
     /**
@@ -177,6 +218,7 @@ function byteSize(value: any): number {
 interface PostTaskEventsDependencies {
     tasksStore?: TasksStore;                // Store of the task records. Defaults to one on the service database.
     taskEventsStore?: TaskEventsStore;      // Store of the task streams. Defaults to one on the service's Valkey client.
+    bucketAPI?: AgentsDataBucketAPI;        // Client for the agents-data bucket. Defaults to one built from the GCP_PID environment variable.
 }
 
 interface PostTaskEventsRequest {

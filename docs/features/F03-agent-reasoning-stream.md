@@ -1,8 +1,8 @@
 # Feature: Agent reasoning stream: live and recorded harness events per task
 
-![Status](https://img.shields.io/badge/status-in%20progress-yellow?style=flat-square)
+![Status](https://img.shields.io/badge/status-implemented-brightgreen?style=flat-square)
 
-> Status: in progress. Written 2026-12-07. `POST /events` implemented ([#11](https://github.com/nicolasances/ape-tasks/issues/11)); `GET /stream` implemented ([#12](https://github.com/nicolasances/ape-tasks/issues/12)); the archive with `GET /events` (#13) to do.
+> Status: implemented. Written 2026-12-07. `POST /events` implemented ([#11](https://github.com/nicolasances/ape-tasks/issues/11)); `GET /stream` implemented ([#12](https://github.com/nicolasances/ape-tasks/issues/12)); the archive and `GET /events` implemented ([#13](https://github.com/nicolasances/ape-tasks/issues/13)).
 > Infrastructure prerequisite: [toto-terra-gke#21](https://github.com/nicolasances/toto-terra-gke/issues/21) (GKE-hosted Valkey).
 > Independent of [F02 task status updates](./F02-task-status-updates.md): this feature never reads or writes task status.
 
@@ -227,7 +227,7 @@ stays visible to readers and is not filled in.
 
 1. If `task:{taskId}:events` exists → `XRANGE` after the cursor, `source: live`.
 2. Else, if `events.json` exists in GCS → filter it after the cursor, `source: archive`.
-3. Else → `events: []` (the task exists but never sent events, or its stream expired unarchived).
+3. Else → `events: []` (the task exists but never sent events, or its stream expired unarchived). `source` is `archive` in this case, the last place looked at.
 
 ### 4.6 Contract for agents (implemented in `agent-coder`, not here)
 

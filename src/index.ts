@@ -1,6 +1,7 @@
 import { getHyperscalerConfiguration, SupportedHyperscalers, TotoMicroservice, TotoMicroserviceConfiguration } from 'totoms';
 import { ControllerConfig } from "./Config";
 import { GetTaskEventStream } from './dlg/GetTaskEventStream';
+import { GetTaskEvents } from './dlg/GetTaskEvents';
 import { PostTask } from './dlg/PostTask';
 import { PostTaskEvents } from './dlg/PostTaskEvents';
 import { PostTaskUpdate } from './dlg/PostTaskUpdate';
@@ -18,6 +19,7 @@ const config: TotoMicroserviceConfiguration = {
             { method: 'POST', path: '/tasks', delegate: PostTask },
             { method: 'POST', path: '/tasks/:taskId/updates', delegate: PostTaskUpdate, options: { scopes: ["task:update"] } },
             { method: 'POST', path: '/tasks/:taskId/events', delegate: PostTaskEvents, options: { scopes: ["events:write"] } },
+            { method: 'GET', path: '/tasks/:taskId/events', delegate: GetTaskEvents },
         ],
         streamEndpoints: [
             { method: 'GET', path: '/tasks/:taskId/stream', delegate: GetTaskEventStream, options: { sseEndpoint: true } },

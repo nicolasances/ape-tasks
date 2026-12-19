@@ -4,9 +4,9 @@ import { TotoControllerConfig, TotoDelegate, TotoMessageBus, UserContext, Valida
 import { ControllerConfig } from "../Config";
 import { StreamEntry, TaskEventsReader, TaskEventsStore } from "../store/TaskEventsStore";
 import { TasksStore } from "../store/TasksStore";
+import { ENTRY_ID_FORMAT } from "../util/EntryId";
 
 const FROM_THE_BEGINNING = "0-0";           // Entry id to read after in order to get every entry.
-const ENTRY_ID_FORMAT = /^\d+-\d+$/;        // Format of a stream entry id.
 const HEARTBEAT = ": ping\n\n";             // SSE comment sent when the stream is idle. Clients ignore it, proxies see traffic.
 
 /**
