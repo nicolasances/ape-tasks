@@ -1,8 +1,8 @@
 # Feature: Agent reasoning stream: live and recorded harness events per task
 
-![Status](https://img.shields.io/badge/status-proposed-lightgrey?style=flat-square)
+![Status](https://img.shields.io/badge/status-in%20progress-yellow?style=flat-square)
 
-> Status: proposed. Written 2026-12-07.
+> Status: in progress. Written 2026-12-07. `POST /events` implemented ([#11](https://github.com/nicolasances/ape-tasks/issues/11)); `GET /stream` (#12) and the archive with `GET /events` (#13) to do.
 > Infrastructure prerequisite: [toto-terra-gke#21](https://github.com/nicolasances/toto-terra-gke/issues/21) (GKE-hosted Valkey).
 > Independent of [F02 task status updates](./F02-task-status-updates.md): this feature never reads or writes task status.
 
@@ -86,6 +86,16 @@ Appends a batch of events, in order, to the task stream.
 
 Validation is all-or-nothing: any problem → one 400 listing every problem, and nothing is
 appended. The agent does not retry a 400.
+
+**Implementation notes (#11):**
+- Fields that don't belong to the event's kind, and top-level fields other than `events`, are
+  rejected (400), as in F02.
+- **Body limit: 100 KB in practice, not 512 KB.** totoms parses JSON with body-parser's default
+  limit, so a larger body gets a 413 before validation runs. Agents must keep batches under
+  100 KB until totoms lets the limit be raised.
+- `lastEntryId` is `null` when every event of the batch was a duplicate.
+- The Valkey client is created on first use, not at startup: a missing or unreachable Valkey only
+  fails the event endpoints (500), never `POST /tasks` or `/updates`.
 
 **Responses:**
 
