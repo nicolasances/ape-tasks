@@ -87,6 +87,7 @@ and without remembering per-environment bucket, topic and project names.
 | **Task** | A unit of work for `agent-coder`: implement one GitHub issue in one repo. |
 | **taskId** | Id minted by `ape-tasks`. Names the Task File's folder and is the only thing sent on the queue. |
 | **Task File** | `task.json` at `gs://{GCP_PID}-agents-data/coder/{taskId}/task.json`. Written once by `ape-tasks`, read by `agent-coder`. The audit record of what was asked. |
+| **Events archive** | `events.json` in the same folder as the Task File: every event of the task's stream, each with its `entryId`, written when a run ends (`run.ended`) and overwritten by the next one. See [F03](./features/F03-agent-reasoning-stream.md). |
 | **Task Message** | The Toto message published to request a run: envelope `type: "taskRequested"`, `data: { taskId }`. |
 | **Task Topic** | `agentcodertasks`, in the toto project (`GCP_PID`), with pull subscription `agentcodertasks-sub`. Exactly-once delivery, exponential retry backoff, 1-day retention, no dead-letter topic (`toto-terra`). |
 | **Toto envelope** | The `TotoMessage` shape totoms publishes: `{ timestamp, cid, id, type, msg, data }`. |
@@ -206,6 +207,16 @@ Exactly `agent-coder`'s `TaskSpec` wire format. Nothing added, nothing renamed:
 ```json
 { "taskId": "7b1e…", "repoURL": "…", "issueURL": "…", "baseBranch": "main" }
 ```
+
+### 4.3.1 Task folder layout
+
+Everything about a task lives in `gs://{GCP_PID}-agents-data/coder/{taskId}/`:
+
+| File | Written by | Content |
+|---|---|---|
+| `task.json` | `ape-tasks`, once, by `POST /tasks` | The Task File (above). |
+| `events.json` | `ape-tasks`, at each `run.ended` received on `POST /tasks/{taskId}/events` | JSON array of the task's events, each with its `entryId`. Overwritten, so it holds every run so far. |
+| `trace.json`, `task-output.json` | `agent-coder` | The raw trace of the run and its output. |
 
 ### 4.4 Task Message — on `agentcodertasks`
 
