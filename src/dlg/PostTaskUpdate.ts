@@ -5,10 +5,10 @@ import { TaskStatus } from "../model/Task";
 import { TasksStore } from "../store/TasksStore";
 import { canTransition } from "../util/TaskTransitions";
 import { isNonBlankString, validateCompletionInfo } from "../util/TaskTypes";
+import { isIsoTimestamp } from "../util/Timestamps";
 
 const REPORTABLE_STATUSES = ["STARTED", "ERRORED", "COMPLETED"];
 const ALLOWED_ENVELOPE_FIELDS = ["status", "payload"];
-const ISO_8601_WITH_TIMEZONE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
 
 /**
  * Payload fields allowed for each status. `timestamp` is always required, the others are required too, see validatePayload.
@@ -163,18 +163,6 @@ export class PostTaskUpdate extends TotoDelegate<PostTaskUpdateRequest, PostTask
 
         return problems;
     }
-}
-
-/**
- * Checks that a value is an ISO 8601 date-time string with a timezone, and a real date.
- *
- * @param {any} value - the value to check
- *
- * @returns {boolean} true if valid
- */
-function isIsoTimestamp(value: any): boolean {
-
-    return typeof value === "string" && ISO_8601_WITH_TIMEZONE.test(value) && !isNaN(Date.parse(value));
 }
 
 interface PostTaskUpdateDependencies {

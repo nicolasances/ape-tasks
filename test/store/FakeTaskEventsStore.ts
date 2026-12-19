@@ -1,0 +1,41 @@
+import { AgentEvent } from "../../src/model/AgentEvent";
+import { AppendEventsInput, AppendEventsResult } from "../../src/store/TaskEventsStore";
+
+/**
+ * In-memory stand-in for TaskEventsStore. Mimics the duplicate check on (runId, seq) and the entry ids.
+ */
+export class FakeTaskEventsStore {
+
+    streams: { [taskId: string]: { entryId: string, event: AgentEvent }[] } = {};      // Appended entries, by task.
+    lastSeqs: { [key: string]: number } = {};                                           // Last accepted seq, by "taskId/runId".
+    failWith?: Error;                                                                   // If set, appendEvents fails with this error.
+
+    private counter = 0;                                                                // Used to mint increasing entry ids.
+
+    async appendEvents(input: AppendEventsInput): Promise<AppendEventsResult> {
+
+        if (this.failWith) throw this.failWith;
+
+        const stream = this.streams[input.taskId] ?? (this.streams[input.taskId] = []);
+        const result: AppendEventsResult = { appended: 0, duplicates: 0, lastEntryId: null };
+
+        for (const event of input.events) {
+
+            const key = `${input.taskId}/${event.runId}`;
+
+            if (key in this.lastSeqs && event.seq <= this.lastSeqs[key]) {
+                result.duplicates++;
+                continue;
+            }
+
+            const entryId = `1733566500000-${this.counter++}`;
+
+            stream.push({ entryId, event });
+            this.lastSeqs[key] = event.seq;
+            result.appended++;
+            result.lastEntryId = entryId;
+        }
+
+        return result;
+    }
+}
