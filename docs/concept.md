@@ -230,6 +230,7 @@ Exactly `agent-coder`'s `TaskSpec` wire format. Nothing added, nothing renamed:
 | `HYPERSCALER` | env | `gcp`. |
 | Task Topic name | Secret Manager secret, per totoms `MessageBusConfiguration.topics[].secret` | `agentcodertasks`, in `GCP_PID`. The secret doesn't exist yet in `toto-terra`. |
 | Mongo | Secrets `ape-tasks-mongo-user` / `ape-tasks-mongo-pswd` (`getMongoSecretNames()`) | Database `apetasks`, collection `tasks`: one record per task, created by `POST /tasks`, updated by `POST /tasks/{taskId}/updates`. Secrets come from nicolasances/toto-terra#62. |
+| Valkey | `REDIS_HOST` / `REDIS_PORT` env (`ape-tasks-config`), secret `ape-tasks-redis-password` (`ControllerConfig.getRedisClient()`) | Agent event streams (F03): `task:{taskId}:events` and `task:{taskId}:runs`, sliding 7-day TTL. Written by `POST /tasks/{taskId}/events`. Connected on first use, so a missing Valkey only fails the event endpoints. Infra: nicolasances/toto-terra-gke#21, secret: nicolasances/toto-terra#71. |
 
 ### 4.6 IAM (service's workload identity)
 
@@ -237,7 +238,7 @@ Exactly `agent-coder`'s `TaskSpec` wire format. Nothing added, nothing renamed:
 |---|---|---|
 | `roles/storage.objectCreator` | `{GCP_PID}-agents-data`, prefix `coder/` if possible | Toto (not granted yet) |
 | `roles/pubsub.publisher` | topic `agentcodertasks` | Toto, in `toto-terra` `ape-tasks.tf` (GKE principal granted; Cloud Run SA not yet) |
-| `roles/secretmanager.secretAccessor` | topic secret, auth secrets | Toto |
+| `roles/secretmanager.secretAccessor` | topic secret, auth secrets, `ape-tasks-redis-password` | Toto (Redis secret: nicolasances/toto-terra#71) |
 
 ---
 
