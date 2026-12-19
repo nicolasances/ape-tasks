@@ -14,6 +14,13 @@ export interface AgentEvent {
 }
 
 /**
+ * An event with the id of the stream entry it was stored in. This is what is archived to GCS and returned by GET /events.
+ */
+export interface ArchivedEvent extends AgentEvent {
+    entryId: string;            // Id of the entry in the task stream. Doubles as the cursor of GET /events.
+}
+
+/**
  * A check on one field: returns what is wrong with the value ("must be …"), or null if it is valid.
  */
 type FieldCheck = (value: any) => string | null;

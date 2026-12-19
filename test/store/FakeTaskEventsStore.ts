@@ -1,4 +1,4 @@
-import { AgentEvent } from "../../src/model/AgentEvent";
+import { AgentEvent, ArchivedEvent } from "../../src/model/AgentEvent";
 import { FakeTaskEventsReader } from "./FakeTaskEventsReader";
 import { AppendEventsInput, AppendEventsResult } from "../../src/store/TaskEventsStore";
 
@@ -10,6 +10,7 @@ export class FakeTaskEventsStore {
     streams: { [taskId: string]: { entryId: string, event: AgentEvent }[] } = {};      // Appended entries, by task.
     lastSeqs: { [key: string]: number } = {};                                           // Last accepted seq, by "taskId/runId".
     failWith?: Error;                                                                   // If set, appendEvents fails with this error.
+    readFailWith?: Error;                                                               // If set, findAllEvents fails with this error.
 
     reader: FakeTaskEventsReader = new FakeTaskEventsReader([]);                        // The reader handed out by openReader.
 
@@ -40,6 +41,13 @@ export class FakeTaskEventsStore {
         }
 
         return result;
+    }
+
+    async findAllEvents(taskId: string): Promise<ArchivedEvent[]> {
+
+        if (this.readFailWith) throw this.readFailWith;
+
+        return (this.streams[taskId] ?? []).map(entry => ({ entryId: entry.entryId, ...entry.event }));
     }
 
     async openReader(input: { taskId: string }): Promise<FakeTaskEventsReader> {

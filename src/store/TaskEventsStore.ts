@@ -1,5 +1,5 @@
 import Redis from "ioredis";
-import { AgentEvent } from "../model/AgentEvent";
+import { AgentEvent, ArchivedEvent } from "../model/AgentEvent";
 
 const TTL_SECONDS = 7 * 24 * 60 * 60;       // Sliding TTL of a task's keys: reset on every append (F03 §4.1).
 const READ_BLOCK_MS = 15000;                // How long a read waits for new entries before giving up, which is the heartbeat interval of the SSE stream.
@@ -68,6 +68,20 @@ export class TaskEventsStore {
         const [appended, duplicates, lastEntryId] = await this.redis.eval(APPEND_SCRIPT, 2, eventsKey(input.taskId), runsKey(input.taskId), String(TTL_SECONDS), ...args) as [number, number, string];
 
         return { appended, duplicates, lastEntryId: lastEntryId || null };
+    }
+
+    /**
+     * Reads the whole stream of a task: XRANGE - +.
+     *
+     * @param {string} taskId - the task
+     *
+     * @returns {Promise<ArchivedEvent[]>} every event in the stream with its entry id, oldest first. Empty if the stream does not exist.
+     */
+    async findAllEvents(taskId: string): Promise<ArchivedEvent[]> {
+
+        const entries = await this.redis.xrange(eventsKey(taskId), "-", "+");
+
+        return entries.map(toArchivedEvent);
     }
 
     /**
@@ -144,6 +158,16 @@ export class TaskEventsReader {
         this.closed = true;
         this.connection.disconnect();
     }
+}
+
+/**
+ * @param {[string, string[]]} entry - a stream entry as returned by XRANGE: its id and its fields (a single field, e, holding the event JSON)
+ *
+ * @returns {ArchivedEvent} the event with the id of its entry
+ */
+function toArchivedEvent(entry: [string, string[]]): ArchivedEvent {
+
+    return { entryId: entry[0], ...JSON.parse(entry[1][1]) };
 }
 
 /**
