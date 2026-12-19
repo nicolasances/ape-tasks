@@ -7,6 +7,7 @@ All paths are relative to the service's base path `/apetasks`.
   - [POST /tasks/{taskId}/updates](#post-taskstaskidupdates)
   - [POST /tasks/{taskId}/events](#post-taskstaskidevents)
   - [GET /tasks/{taskId}/stream](#get-taskstaskidstream)
+    - [Following a stream by hand](#following-a-stream-by-hand)
 
 ## Tasks
 | Method | Endpoint | Description |
@@ -95,3 +96,36 @@ data: {"runId":"5f0c…","seq":42,"ts":"2026-12-07T10:15:03.004Z","kind":"tool_c
 - Each connected client holds one Valkey connection, released when the client disconnects.
 - Auth: the standard Toto JWT in the `Authorization` header, **header only**. The browser's `EventSource` can't set headers, so a fetch-based SSE client is needed. There is no query-string token (it would end up in logs). No scope is defined for this endpoint, so API keys are refused: only user tokens can follow a stream.
 - Errors: 400 for a malformed `Last-Event-ID`. An unknown `taskId` is answered with a 500 by totoms 2.6.0 instead of the specified 404 (see TD-08 in the feature spec).
+
+#### Following a stream by hand
+Placeholders: `$APE_TASKS_URL` is the service's base URL and `$TOKEN` is a **user** JWT (API keys are refused).
+
+**curl**
+
+```bash
+curl -N -H "Authorization: Bearer $TOKEN" "$APE_TASKS_URL/apetasks/tasks/<taskId>/stream"
+```
+
+- `-N` turns off curl's output buffering, so frames show up as they arrive.
+- To resume, add `-H "Last-Event-ID: <last id seen>"`. Only later events are sent.
+- You see `agent-event` frames (`id:` / `event:` / `data:`), and a `: ping` comment every 15 s when the stream is idle.
+- The stream stays open after `run.ended`. Stop it with Ctrl-C.
+
+**Postman**
+
+Postman (v10.10 or later) shows `text/event-stream` responses live, according to [Postman's announcement](https://blog.postman.com/support-for-server-sent-events/) and its [response docs](https://learning.postman.com/docs/sending-requests/response-data/responses/). This has **not** been checked in a real Postman client against this endpoint yet. If it doesn't work for you, use curl.
+
+1. Create a `GET` request to `{{url}}/apetasks/tasks/<taskId>/stream`.
+2. Add the header `Authorization: Bearer {{token}}`.
+3. Optional: add `Last-Event-ID: <last id seen>` to receive only later events.
+4. Send. Postman detects the event stream and lists the events in the response section, where you can open and search them. No other setup is needed.
+5. Cancel the request to stop. Postman is for inspecting a stream, not following long runs: prefer curl for those.
+
+**What can go wrong**
+
+- Unknown `taskId`: answered with a 500, not a 404 (totoms 2.6.0). See TD-08 in [F03](../features/F03-agent-reasoning-stream.md).
+- Bad or missing token: the request may hang instead of answering 401/403, because totoms 2.6.0 doesn't handle the auth rejection (TD-08). If it hangs, check the token first.
+- API key: refused, because no scope is defined for this endpoint (TD-11).
+- Malformed `Last-Event-ID`: 400.
+
+Update this list when totoms is fixed.
