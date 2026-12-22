@@ -1,4 +1,4 @@
-import { Task, TaskStatus, TaskUpdate } from "../../src/model/Task";
+import { runTimesChange, Task, TaskStatus, TaskUpdate } from "../../src/model/Task";
 import { AppendUpdateInput } from "../../src/store/TasksStore";
 
 /**
@@ -40,6 +40,11 @@ export class FakeTasksStore {
 
         task.status = input.update.status as TaskStatus;
         task.updates.push(input.update as TaskUpdate);
+
+        const runTimes = runTimesChange(input.update as TaskUpdate);
+
+        Object.assign(task, runTimes.set);
+        runTimes.unset.forEach(field => delete task[field]);
 
         return true;
     }

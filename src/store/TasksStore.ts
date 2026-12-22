@@ -1,6 +1,6 @@
 import { Db } from "mongodb";
 import { ControllerConfig } from "../Config";
-import { Task, TaskStatus, TaskUpdate } from "../model/Task";
+import { runTimesChange, Task, TaskStatus, TaskUpdate } from "../model/Task";
 
 export interface AppendUpdateInput {
     taskId: string;                 // The task to update.
@@ -49,7 +49,7 @@ export class TasksStore {
     }
 
     /**
-     * Sets the task's status to the update's status and appends the update to its history, in one atomic write,
+     * Sets the task's status to the update's status, appends the update to its history and updates startedAt / endedAt (see runTimesChange), in one atomic write,
      * only if the task still has the expected status. This stops two concurrent updates from both passing the transition check.
      *
      * @param {AppendUpdateInput} input - the task, the expected current status and the update
@@ -58,10 +58,12 @@ export class TasksStore {
      */
     async appendUpdate(input: AppendUpdateInput): Promise<boolean> {
 
-        const result = await this.db.collection(this.tasksCollection).updateOne(
-            { taskId: input.taskId, status: input.expectedStatus },
-            { $set: { status: input.update.status }, $push: { updates: { status: input.update.status, payload: input.update.payload, receivedAt: input.update.receivedAt } } }
-        );
+        const runTimes = runTimesChange(input.update);
+        const operation: any = { $set: { status: input.update.status, ...runTimes.set }, $push: { updates: { status: input.update.status, payload: input.update.payload, receivedAt: input.update.receivedAt } } };
+
+        if (runTimes.unset.length > 0) operation.$unset = Object.fromEntries(runTimes.unset.map(field => [field, ""]));
+
+        const result = await this.db.collection(this.tasksCollection).updateOne({ taskId: input.taskId, status: input.expectedStatus }, operation);
 
         return result.modifiedCount === 1;
     }
