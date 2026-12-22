@@ -22,6 +22,40 @@ export interface TaskInput {
     status: TaskStatus;         // The current status.
     createdAt: Date;            // Server time at which the task was created.
     updates: TaskUpdate[];      // The history of accepted updates, in order of acceptance.
+    repoURL?: string;           // The repository the task is about, if known.
+    issueURL?: string;          // The GitHub issue the task is about, if known.
+    issueNumber?: number;       // The number of the issue, parsed from issueURL. Absent if issueURL isn't a GitHub issue URL.
+    issueTitle?: string;        // The title of the issue when the task was created (a snapshot). Absent if the lookup failed.
+    startedAt?: Date;           // Server time of the latest STARTED update, i.e. the start of the latest run.
+    endedAt?: Date;             // Server time of the COMPLETED or ERRORED update that ended the latest run. Absent while the run is going.
+}
+
+/**
+ * How an accepted update changes startedAt and endedAt on the record.
+ */
+export interface RunTimesChange {
+    set: { startedAt?: Date; endedAt?: Date };      // The fields to set.
+    unset: ("startedAt" | "endedAt")[];             // The fields to remove.
+}
+
+/**
+ * Decides how an accepted update changes the times of the latest run.
+ *
+ * Rules:
+ * - STARTED starts a new run: startedAt is set and endedAt is removed.
+ * - COMPLETED and ERRORED end the run: endedAt is set, startedAt is unchanged.
+ * - the time is the server time of the update (receivedAt), not the agent's timestamp.
+ *
+ * @param {TaskUpdate} update - the accepted update
+ *
+ * @returns {RunTimesChange} the fields to set and to remove
+ */
+export function runTimesChange(update: TaskUpdate): RunTimesChange {
+
+    if (update.status === "STARTED") return { set: { startedAt: update.receivedAt }, unset: ["endedAt"] };
+    if (update.status === "COMPLETED" || update.status === "ERRORED") return { set: { endedAt: update.receivedAt }, unset: [] };
+
+    return { set: {}, unset: [] };
 }
 
 /**
@@ -36,8 +70,14 @@ export class Task {
     status: TaskStatus;
     createdAt: Date;
     updates: TaskUpdate[];
+    repoURL?: string;
+    issueURL?: string;
+    issueNumber?: number;
+    issueTitle?: string;
+    startedAt?: Date;
+    endedAt?: Date;
 
-    constructor({ taskId, taskType, agentType, taskFile, status, createdAt, updates }: TaskInput) {
+    constructor({ taskId, taskType, agentType, taskFile, status, createdAt, updates, repoURL, issueURL, issueNumber, issueTitle, startedAt, endedAt }: TaskInput) {
 
         this.taskId = taskId;
         this.taskType = taskType;
@@ -46,6 +86,13 @@ export class Task {
         this.status = status;
         this.createdAt = createdAt;
         this.updates = updates;
+
+        if (repoURL !== undefined) this.repoURL = repoURL;
+        if (issueURL !== undefined) this.issueURL = issueURL;
+        if (issueNumber !== undefined) this.issueNumber = issueNumber;
+        if (issueTitle !== undefined) this.issueTitle = issueTitle;
+        if (startedAt !== undefined) this.startedAt = startedAt;
+        if (endedAt !== undefined) this.endedAt = endedAt;
     }
 
     /**
@@ -65,6 +112,12 @@ export class Task {
             status: data.status,
             createdAt: data.createdAt,
             updates: (data.updates ?? []).map((u: any): TaskUpdate => ({ status: u.status, payload: u.payload, receivedAt: u.receivedAt })),
+            repoURL: data.repoURL ?? undefined,
+            issueURL: data.issueURL ?? undefined,
+            issueNumber: data.issueNumber ?? undefined,
+            issueTitle: data.issueTitle ?? undefined,
+            startedAt: data.startedAt ?? undefined,
+            endedAt: data.endedAt ?? undefined,
         });
     }
 
@@ -83,6 +136,12 @@ export class Task {
             status: this.status,
             createdAt: this.createdAt,
             updates: this.updates.map(u => ({ status: u.status, payload: u.payload, receivedAt: u.receivedAt })),
+            ...(this.repoURL !== undefined && { repoURL: this.repoURL }),
+            ...(this.issueURL !== undefined && { issueURL: this.issueURL }),
+            ...(this.issueNumber !== undefined && { issueNumber: this.issueNumber }),
+            ...(this.issueTitle !== undefined && { issueTitle: this.issueTitle }),
+            ...(this.startedAt !== undefined && { startedAt: this.startedAt }),
+            ...(this.endedAt !== undefined && { endedAt: this.endedAt }),
         };
     }
 }

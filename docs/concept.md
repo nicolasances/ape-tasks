@@ -73,7 +73,7 @@ and without remembering per-environment bucket, topic and project names.
 
 ### 1.4 Out of scope (v1)
 
-- Reading and listing task status (`GET /tasks/...`), and cancellation. Recording status is in scope, see [F02](./features/F02-task-status-updates.md).
+- `GET /tasks/{taskId}`, filtering by status, and cancellation. Recording status is in scope, see [F02](./features/F02-task-status-updates.md), and so is listing tasks by time range, see [`GET /tasks`](./features/get-tasks.md).
 - Multiple agent types. The request carries a `type`, but `coding` (→ `agent-coder`) is the only one supported.
 - Duplicate protection for the same issue.
 - Launching or scaling the agent. That's KEDA's job.
@@ -306,9 +306,9 @@ Everything about a task lives in `gs://{GCP_PID}-agents-data/coder/{taskId}/`:
 
 ## 8. Not Doing (and Why)
 
-- **`GET /tasks/{taskId}` / listing.** Status is now recorded in Mongo (F02, which reverses the
-  earlier "fire-and-forget, no Mongo" decision so tasks can later be listed and filtered by status),
-  but reading it back is a separate feature.
+- **`GET /tasks/{taskId}`, pagination and status filters.** Status is recorded in Mongo (F02, which reverses the
+  earlier "fire-and-forget, no Mongo" decision). Listing the tasks of a time range is done by
+  [`GET /tasks`](./features/get-tasks.md); the rest is not needed yet.
 - **Agent Registry / `/agents/{id}/tasks`.** There's one agent. A registry for one row is
   ceremony. The request's `type` selects the agent through a map in code (see §9).
 - **Launching jobs.** KEDA scales from the subscription backlog. Calling the Kubernetes API
@@ -328,7 +328,7 @@ Everything about a task lives in `gs://{GCP_PID}-agents-data/coder/{taskId}/`:
 
 - **Issue-only input** — `POST /tasks { issueURL }`, with `repoURL` derived. One field per curl.
 - **Multiple agents** — add an entry to the task-type registry (the request's `type` already selects the agent, see [docs/features/post-tasks.md](./features/post-tasks.md)). No URL change.
-- **Status** — `GET /tasks/{taskId}` and `GET /tasks`, reading the Mongo task records written by F02.
+- **Status** — `GET /tasks/{taskId}`, and filtering and paginating `GET /tasks` (the time-range listing exists, see [get-tasks.md](./features/get-tasks.md)).
 - **GitHub trigger** — a label on an issue calls `POST /tasks` via an Action or webhook.
 - **Duplicate guard** — deterministic taskId per issue, 409 if `task.json` exists, `force: true` to re-run.
 - **Skills ref per task** — once `agent-coder` supports pinned skills (its §3.5), pass the ref through the Task File.

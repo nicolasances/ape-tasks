@@ -143,4 +143,71 @@ describe("PostTaskUpdate.do", () => {
 
         await assert.rejects(post(store, { status: "COMPLETED", payload: payloadFor("COMPLETED") }), (e: any) => e.code === undefined && /agent-unknown/.test(e.message));
     });
+
+    describe("startedAt and endedAt", () => {
+
+        const endedAtOf = (store: FakeTasksStore): Date | undefined => store.tasks[0].endedAt;
+
+        it("sets startedAt on STARTED and leaves endedAt unset", async () => {
+
+            const store = new FakeTasksStore();
+            store.tasks.push(taskWithStatus("REQUESTED"));
+
+            await post(store, { status: "STARTED", payload: payloadFor("STARTED") });
+
+            assert.ok(store.tasks[0].startedAt instanceof Date);
+            assert.strictEqual(store.tasks[0].endedAt, undefined);
+        });
+
+        it("sets endedAt on COMPLETED and keeps startedAt", async () => {
+
+            const store = new FakeTasksStore();
+            store.tasks.push(taskWithStatus("REQUESTED"));
+
+            await post(store, { status: "STARTED", payload: payloadFor("STARTED") });
+            const startedAt = store.tasks[0].startedAt;
+            await post(store, { status: "COMPLETED", payload: payloadFor("COMPLETED") });
+
+            assert.strictEqual(store.tasks[0].startedAt, startedAt);
+            assert.ok(store.tasks[0].endedAt instanceof Date);
+        });
+
+        it("gives endedAt and no startedAt for REQUESTED to ERRORED", async () => {
+
+            const store = new FakeTasksStore();
+            store.tasks.push(taskWithStatus("REQUESTED"));
+
+            await post(store, { status: "ERRORED", payload: payloadFor("ERRORED") });
+
+            assert.strictEqual(store.tasks[0].startedAt, undefined);
+            assert.ok(store.tasks[0].endedAt instanceof Date);
+        });
+
+        it("starts a new run on ERRORED to STARTED: endedAt removed, then COMPLETED sets it again", async () => {
+
+            const store = new FakeTasksStore();
+            store.tasks.push(taskWithStatus("REQUESTED"));
+
+            await post(store, { status: "STARTED", payload: payloadFor("STARTED") });
+            await post(store, { status: "ERRORED", payload: payloadFor("ERRORED") });
+            assert.ok(store.tasks[0].endedAt instanceof Date);
+
+            await post(store, { status: "STARTED", payload: payloadFor("STARTED") });
+            assert.strictEqual(endedAtOf(store), undefined);
+
+            await post(store, { status: "COMPLETED", payload: payloadFor("COMPLETED") });
+            assert.ok(endedAtOf(store) instanceof Date);
+        });
+
+        it("moves startedAt to the new time on STARTED to STARTED", async () => {
+
+            const store = new FakeTasksStore();
+            store.tasks.push(taskWithStatus("STARTED"));
+            store.tasks[0].startedAt = new Date("2020-01-01T00:00:00Z");
+
+            await post(store, { status: "STARTED", payload: payloadFor("STARTED") });
+
+            assert.ok(store.tasks[0].startedAt!.getTime() > new Date("2020-01-01T00:00:00Z").getTime());
+        });
+    });
 });

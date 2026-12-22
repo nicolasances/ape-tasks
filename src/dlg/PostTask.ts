@@ -1,9 +1,11 @@
 import { Request } from "express";
 import { MessageDestination, TotoControllerConfig, TotoDelegate, TotoMessage, TotoMessageBus, UserContext, ValidationError } from "totoms";
 import { AgentsDataBucketAPI } from "../api/AgentsDataBucketAPI";
+import { GitHubAPI } from "../api/GitHubAPI";
 import { EVENTS } from "../evt/Events";
 import { findTaskType, supportedTaskTypes } from "../util/TaskTypes";
 import { newTaskId } from "../util/TaskId";
+import { GitHubIssue, parseGitHubIssueURL } from "../util/GitHubIssueURL";
 import { Task } from "../model/Task";
 import { TasksStore } from "../store/TasksStore";
 import { ControllerConfig } from "../Config";
@@ -21,6 +23,7 @@ export class PostTask extends TotoDelegate<PostTaskRequest, PostTaskResponse> {
 
     private bucketAPI?: AgentsDataBucketAPI;        // Client for the agents-data bucket. Created on first use unless one is injected.
     private tasksStore?: TasksStore;                // Store of the task records. Created on first use unless one is injected.
+    private githubAPI?: GitHubAPI;                  // Client for GitHub, to read the issue title. Created on first use unless one is injected.
 
     /**
      * The constructor signature is dictated by totoms, which instantiates delegates with (messageBus, config).
@@ -35,6 +38,7 @@ export class PostTask extends TotoDelegate<PostTaskRequest, PostTaskResponse> {
 
         this.bucketAPI = dependencies?.bucketAPI;
         this.tasksStore = dependencies?.tasksStore;
+        this.githubAPI = dependencies?.githubAPI;
     }
 
     /**
@@ -43,7 +47,8 @@ export class PostTask extends TotoDelegate<PostTaskRequest, PostTaskResponse> {
      * Steps:
      * - mints a taskId (YYYY.MM.DD-hash, see newTaskId)
      * - writes the Task File to the agents-data bucket, under the task type's prefix
-     * - inserts the task record (status REQUESTED) in Mongo, so that it exists before any agent can report on it
+     * - reads the issue title from GitHub, best effort: any failure is logged and the task is created without a title
+     * - inserts the task record (status REQUESTED, with repoURL, issueURL, issueNumber and issueTitle) in Mongo, so that it exists before any agent can report on it
      * - only then publishes the Task Message (type taskRequested, data { taskId }) on the task type's topic
      *
      * If the Task File write or the record insert fails, the error propagates (500) and nothing is published.
@@ -61,13 +66,49 @@ export class PostTask extends TotoDelegate<PostTaskRequest, PostTaskResponse> {
 
         const taskFile = await this.getBucketAPI().writeTaskFile({ bucketPrefix: taskType.bucketPrefix, taskId, content: taskType.toTaskFile(taskId, req.payload) });
 
-        await (await this.getTasksStore()).insertTask(new Task({ taskId, taskType: req.type, agentType: taskType.agentType, taskFile, status: "REQUESTED", createdAt: new Date(), updates: [] }));
+        const issue = parseGitHubIssueURL(req.payload.issueURL);
+        const issueTitle = issue ? await this.findIssueTitle(issue) : undefined;
+
+        await (await this.getTasksStore()).insertTask(new Task({ taskId, taskType: req.type, agentType: taskType.agentType, taskFile, status: "REQUESTED", createdAt: new Date(), updates: [], repoURL: req.payload.repoURL, issueURL: req.payload.issueURL, issueNumber: issue?.issueNumber, issueTitle }));
 
         const message: TotoMessage = { timestamp: new Date().toISOString(), cid: this.cid ?? taskId, id: taskId, type: TASK_REQUESTED, msg: `Task ${taskId} of type ${req.type} requested`, data: { taskId } };
 
         await this.messageBus.publishMessage(new MessageDestination({ topic: taskType.topic }), message);
 
         return { taskId, taskFile };
+    }
+
+    /**
+     * Reads the title of the issue. Best effort: a failure (secret, network, timeout, error status) is logged and gives no title.
+     *
+     * @param {GitHubIssue} issue - the issue
+     *
+     * @returns {Promise<string | undefined>} the title, or undefined if it could not be read
+     */
+    private async findIssueTitle(issue: GitHubIssue): Promise<string | undefined> {
+
+        try {
+
+            return await this.getGitHubAPI().findIssueTitle(issue);
+
+        } catch (error) {
+
+            console.error(`Could not read the title of issue ${issue.owner}/${issue.repo}#${issue.issueNumber}, the task is created without it: ${(error as Error).message}`);
+
+            return undefined;
+        }
+    }
+
+    /**
+     * Returns the GitHub client, creating it on first use.
+     *
+     * @returns {GitHubAPI} the GitHub client
+     */
+    private getGitHubAPI(): GitHubAPI {
+
+        if (!this.githubAPI) this.githubAPI = new GitHubAPI({ tokenProvider: () => (this.config as ControllerConfig).getGitHubToken() });
+
+        return this.githubAPI;
     }
 
     /**
@@ -150,6 +191,7 @@ export class PostTask extends TotoDelegate<PostTaskRequest, PostTaskResponse> {
 interface PostTaskDependencies {
     bucketAPI?: AgentsDataBucketAPI;        // Client for the agents-data bucket. Defaults to one built from the GCP_PID environment variable.
     tasksStore?: TasksStore;                // Store of the task records. Defaults to one on the service database.
+    githubAPI?: GitHubAPI;                  // Client for GitHub. Defaults to one reading the token from the service secrets.
 }
 
 interface PostTaskRequest {

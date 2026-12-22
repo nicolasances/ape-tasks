@@ -1,11 +1,16 @@
 import { Db } from "mongodb";
 import { ControllerConfig } from "../Config";
-import { Task, TaskStatus, TaskUpdate } from "../model/Task";
+import { runTimesChange, Task, TaskStatus, TaskUpdate } from "../model/Task";
 
 export interface AppendUpdateInput {
     taskId: string;                 // The task to update.
     expectedStatus: TaskStatus;     // The status the caller saw when it checked the transition. The write only applies if the task still has it.
     update: TaskUpdate;             // The update to append. Its status becomes the task's status.
+}
+
+export interface CreatedBetween {
+    from: Date;                     // Start of the range, inclusive.
+    to: Date;                       // End of the range, exclusive.
 }
 
 /**
@@ -49,7 +54,21 @@ export class TasksStore {
     }
 
     /**
-     * Sets the task's status to the update's status and appends the update to its history, in one atomic write,
+     * Finds the tasks created in a time range, most recent first.
+     *
+     * @param {CreatedBetween} range - from (inclusive) and to (exclusive)
+     *
+     * @returns {Task[]} the tasks, empty if there are none
+     */
+    async findTasksCreatedBetween(range: CreatedBetween): Promise<Task[]> {
+
+        const results = await this.db.collection(this.tasksCollection).find({ createdAt: { $gte: range.from, $lt: range.to } }).sort({ createdAt: -1 }).toArray();
+
+        return results.map(result => Task.fromBSON(result));
+    }
+
+    /**
+     * Sets the task's status to the update's status, appends the update to its history and updates startedAt / endedAt (see runTimesChange), in one atomic write,
      * only if the task still has the expected status. This stops two concurrent updates from both passing the transition check.
      *
      * @param {AppendUpdateInput} input - the task, the expected current status and the update
@@ -58,10 +77,12 @@ export class TasksStore {
      */
     async appendUpdate(input: AppendUpdateInput): Promise<boolean> {
 
-        const result = await this.db.collection(this.tasksCollection).updateOne(
-            { taskId: input.taskId, status: input.expectedStatus },
-            { $set: { status: input.update.status }, $push: { updates: { status: input.update.status, payload: input.update.payload, receivedAt: input.update.receivedAt } } }
-        );
+        const runTimes = runTimesChange(input.update);
+        const operation: any = { $set: { status: input.update.status, ...runTimes.set }, $push: { updates: { status: input.update.status, payload: input.update.payload, receivedAt: input.update.receivedAt } } };
+
+        if (runTimes.unset.length > 0) operation.$unset = Object.fromEntries(runTimes.unset.map(field => [field, ""]));
+
+        const result = await this.db.collection(this.tasksCollection).updateOne({ taskId: input.taskId, status: input.expectedStatus }, operation);
 
         return result.modifiedCount === 1;
     }

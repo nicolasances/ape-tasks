@@ -25,8 +25,8 @@ The point is to have, in one place, the truth about each task: queued, running, 
 or done (and what it produced), so that a later read/list feature can expose it.
 
 **Out of scope**:
-- Reading task status: `GET /tasks/{taskId}` and `GET /tasks` (listing, filtering by status). A
-  separate feature.
+- Reading task status: `GET /tasks/{taskId}` and filtering by status. `GET /tasks` (listing by time range) is
+  [a separate feature](./get-tasks.md), which also adds `startedAt` / `endedAt` to the record.
 - Publishing events (`taskStarted`, `taskCompleted`, …) on the message bus.
 - The `agent-coder` change that calls this endpoint (an issue in the `agent-coder` repo).
 - How `agent-coder` obtains a Toto token (prerequisite, see §5 and OQ-01).
@@ -137,6 +137,7 @@ are applied to.
   - `status`: `REQUESTED`.
   - `createdAt`: server time.
   - `updates`: empty list.
+  - Also, optional: `repoURL`, `issueURL`, `issueNumber`, `issueTitle` (see [get-tasks.md §4.1](./get-tasks.md)).
 - The task-type registry gains an `agentType` per entry. `coding` → `agent-coder`.
 - Order inside `POST /tasks`: **write Task File → insert record → publish Task Message**.
   - Write-before-publish still holds.
@@ -169,6 +170,8 @@ are applied to.
    `{ status, payload, receivedAt }` to `updates`, **only if** the current status is still one the
    transition allows. If the conditional write matches nothing (a concurrent update changed the
    status in between), answer 409. This keeps two concurrent updates from both passing the check.
+   The same write sets `startedAt` / `endedAt` for the latest run: `STARTED` sets `startedAt` and removes `endedAt`,
+   `COMPLETED` and `ERRORED` set `endedAt` (the value is `receivedAt`). See [get-tasks.md §4.2](./get-tasks.md).
 6. **Respond** 200 `{ taskId, status }`.
 
 ### 4.3 Rules
@@ -237,5 +240,5 @@ are applied to.
 |---|----------|-------|
 | OQ-01 | How does `agent-coder` get a Toto token? | Service-account token from `toto-ms-auth` mounted as a secret, or something else. Blocks the end-to-end use, not this feature's implementation. |
 | OQ-02 | Should `errorCode` values come from a defined list? | Free-form for now. Worth aligning with `agent-coder`'s own failure categories once it reports them. |
-| OQ-03 | Should the task record also store the request `payload` (e.g. `repoURL`, `issueURL`)? | Not decided. Without it, a future `GET /tasks` can't show what a task was about without reading `task.json` from GCS. Cheap to add now. |
+| OQ-03 | Should the task record also store the request `payload` (e.g. `repoURL`, `issueURL`)? | **Resolved** (issue #19): `POST /tasks` stores `repoURL`, `issueURL`, `issueNumber` and `issueTitle` as flat fields, not the whole payload. See [get-tasks.md §4.1](./get-tasks.md). |
 | OQ-04 | Can a task with an existing record be re-queued (a new `POST /tasks` for the same issue)? | Today that mints a new `taskId`, so it's a new record. Recorded only to keep the duplicate question (concept A-04) visible. |

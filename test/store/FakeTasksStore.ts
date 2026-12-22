@@ -1,4 +1,4 @@
-import { Task, TaskStatus, TaskUpdate } from "../../src/model/Task";
+import { runTimesChange, Task, TaskStatus, TaskUpdate } from "../../src/model/Task";
 import { AppendUpdateInput } from "../../src/store/TasksStore";
 
 /**
@@ -30,6 +30,11 @@ export class FakeTasksStore {
         return this.tasks.find(t => t.taskId === taskId) ?? null;
     }
 
+    async findTasksCreatedBetween(range: { from: Date; to: Date }): Promise<Task[]> {
+
+        return this.tasks.filter(t => t.createdAt >= range.from && t.createdAt < range.to).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+    }
+
     async appendUpdate(input: AppendUpdateInput): Promise<boolean> {
 
         if (this.beforeAppend) this.beforeAppend();
@@ -40,6 +45,11 @@ export class FakeTasksStore {
 
         task.status = input.update.status as TaskStatus;
         task.updates.push(input.update as TaskUpdate);
+
+        const runTimes = runTimesChange(input.update as TaskUpdate);
+
+        Object.assign(task, runTimes.set);
+        runTimes.unset.forEach(field => delete task[field]);
 
         return true;
     }
