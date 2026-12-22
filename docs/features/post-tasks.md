@@ -72,6 +72,10 @@ owns their meaning.
    `agentType` from the registry entry (`coding` → `agent-coder`), `taskFile`, `createdAt` and empty `updates`.
    After the Task File write and before the publish, so the record exists before any agent can report on it.
    See [F02 §4.1](./F02-task-status-updates.md).
+   The record also stores `repoURL`, `issueURL`, `issueNumber` (parsed from `issueURL`, absent if it isn't a
+   `https://github.com/{owner}/{repo}/issues/{number}` URL) and `issueTitle`. The title is read from the GitHub API
+   just before the insert, best effort (2 s timeout): any failure is logged and the task is created without a title.
+   `task.json`, the request and the response don't change. See [get-tasks.md §4.1](./get-tasks.md).
 7. **Publish the Task Message** through the totoms `TotoMessageBus` on the type's logical topic.
    For `coding`: logical topic `agentCoderTasks` → Pub/Sub topic `agentcodertasks` in `GCP_PID`.
    Toto envelope `type: "taskRequested"`, `id: taskId`, `data: { taskId }`.
@@ -106,6 +110,7 @@ No Agent Registry (see [concept §8](../concept.md#8-not-doing-and-why)).
 | Task-type registry | `src/util/TaskTypes.ts` (suggested). |
 | Task record | `src/model/Task.ts` and `src/store/TasksStore.ts` (all Mongo access). |
 | GCS writer | `src/api/AgentsDataBucketAPI.ts`. The only place that talks to the bucket. |
+| GitHub client | `src/api/GitHubAPI.ts` (issue title) and `src/util/GitHubIssueURL.ts` (parsing `issueURL`). |
 | Topic wiring | `messageBusConfiguration.topics` in `src/index.ts`. |
 
 ## 4. Responses
@@ -128,6 +133,7 @@ No Agent Registry (see [concept §8](../concept.md#8-not-doing-and-why)).
 | Several of the above | 400 | All problems in one response |
 | Task File write fails | 500 | Nothing inserted, nothing published. |
 | Task record insert fails | 500 | Nothing published. An orphan `task.json` is left in GCS. |
+| Issue title lookup fails or times out, or `issueURL` isn't a GitHub issue URL | 200 | The task is created without a title (and without a number, for a non-GitHub URL). Logged. |
 | Publish fails | **201** (known gap) | See §6. |
 
 Example of several problems in one response:
@@ -188,6 +194,6 @@ code can be written and unit-tested without them, but the end-to-end check in §
 
 - Task types other than `coding`.
 - Surfacing publish failures as 500 (§6).
-- Reading and listing status (`GET /tasks/...`) and cancellation. Recording status is [F02](./F02-task-status-updates.md).
+- Cancellation. Recording status is [F02](./F02-task-status-updates.md), listing tasks is [`GET /tasks`](./get-tasks.md).
 - Duplicate protection.
 - The `toto-terra` infra changes (separate issue).

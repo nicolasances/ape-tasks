@@ -4,6 +4,7 @@ All paths are relative to the service's base path `/apetasks`.
 
 - [Tasks](#tasks)
   - [POST /tasks](#post-tasks)
+  - [GET /tasks](#get-tasks)
   - [POST /tasks/{taskId}/updates](#post-taskstaskidupdates)
   - [POST /tasks/{taskId}/events](#post-taskstaskidevents)
   - [GET /tasks/{taskId}/stream](#get-taskstaskidstream)
@@ -14,6 +15,7 @@ All paths are relative to the service's base path `/apetasks`.
 | Method | Endpoint | Description |
 | ------ | -------- | ----------- |
 | POST | `/tasks` | Starts an agent task: writes the Task File and publishes the Task Message on the agent's queue. Also creates the task record in Mongo (`REQUESTED`). |
+| GET | `/tasks` | Lists the tasks created in a time range (`from`, `to`), most recent first, for the dashboard. |
 | POST | `/tasks/{taskId}/updates` | An agent reports a status change (`STARTED`, `ERRORED`, `COMPLETED`) for a task. |
 | POST | `/tasks/{taskId}/events` | An agent appends a batch of reasoning events (thinking, text, tool calls and results, run start and end) to the task's stream in Valkey. |
 | GET | `/tasks/{taskId}/stream` | Follows a task's events live over SSE: catches up from `Last-Event-ID`, then tails the stream. |
@@ -36,6 +38,30 @@ The response status is **200**, not the 201 in the feature spec: totoms 2.5.0 al
 
 Invalid requests get a 400 with every problem listed in one message. A failed Task File write or task record insert gives a 500, and nothing is published.
 
+The task record also gets `repoURL`, `issueURL`, `issueNumber` and `issueTitle`. The title is read from GitHub, best effort (2 s): a failed lookup is logged and doesn't fail the request. The request, the response and `task.json` are unchanged.
+
+### GET /tasks
+**Used for:** the dashboard listing the tasks created in a time range, with what each is about and when its latest run started and ended. Full behaviour: [docs/features/get-tasks.md](../features/get-tasks.md).
+
+**Request & Response:** `GetTasksRequest` and `GetTasksResponse` in [`src/dlg/GetTasks.ts`](../../src/dlg/GetTasks.ts).
+
+`GET /apetasks/tasks?from=2026-12-22T00:00:00Z&to=2026-12-23T00:00:00Z`
+
+| Param | Required | Rule |
+|---|---|---|
+| `from` | yes | ISO 8601 with a timezone. Inclusive. |
+| `to` | yes | ISO 8601 with a timezone. Exclusive. |
+
+```json
+// Response
+{ "tasks": [ { "taskId": "2026.12.22-3f9a1c7e", "taskType": "coding", "agentType": "agent-coder", "status": "COMPLETED", "repoURL": "https://github.com/nicolasances/ape-ui.git", "issueURL": "https://github.com/nicolasances/ape-ui/issues/3", "issueNumber": 3, "issueTitle": "Task tiles on the dashboard", "createdAt": "2026-12-22T09:59:40.000Z", "startedAt": "2026-12-22T10:30:00.000Z", "endedAt": "2026-12-22T10:50:00.000Z" } ] }
+```
+
+- Sorted by `createdAt`, most recent first. No match: `tasks: []`. Fields without a value are left out (older records have no repo, issue, `startedAt` or `endedAt`). `updates` and `taskFile` are not returned.
+- `from` must be before `to`, and the range at most 31 days.
+- Errors: 400 for invalid parameters (every problem in one message), 500 when Mongo is unavailable. Success is 200.
+- Auth: the standard Toto JWT. No scope is defined for this endpoint: any valid user sees all tasks.
+
 ### POST /tasks/{taskId}/updates
 **Used for:** agents reporting where a task is: `STARTED` when they begin, then `COMPLETED` (with what they produced) or `ERRORED` (with a code and message). The service keeps the current status and the history of updates on the task record. Full behaviour, payloads, transitions and errors: [docs/features/F02-task-status-updates.md](../features/F02-task-status-updates.md).
 
@@ -50,6 +76,8 @@ Invalid requests get a 400 with every problem listed in one message. A failed Ta
 ```
 
 Allowed transitions: `REQUESTED` → `STARTED` | `ERRORED`; `STARTED` → `STARTED` | `COMPLETED` | `ERRORED`; `ERRORED` → `STARTED`; `COMPLETED` is terminal.
+
+The same write sets `startedAt` / `endedAt` on the record, for the latest run: `STARTED` sets `startedAt` and removes `endedAt`; `COMPLETED` and `ERRORED` set `endedAt`. The value is the server time of the update.
 
 Errors: 400 for invalid requests (every problem in one message), 404 for an unknown `taskId`, 409 for a transition that is not allowed (or a concurrent update that won), 500 on a Mongo failure. Success is 200 (totoms 2.5.0 always answers 200).
 
