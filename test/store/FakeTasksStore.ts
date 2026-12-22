@@ -30,6 +30,11 @@ export class FakeTasksStore {
         return this.tasks.find(t => t.taskId === taskId) ?? null;
     }
 
+    async findTasksCreatedBetween(range: { from: Date; to: Date }): Promise<Task[]> {
+
+        return this.tasks.filter(t => t.createdAt >= range.from && t.createdAt < range.to).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+    }
+
     async appendUpdate(input: AppendUpdateInput): Promise<boolean> {
 
         if (this.beforeAppend) this.beforeAppend();

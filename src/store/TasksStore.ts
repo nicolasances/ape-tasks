@@ -8,6 +8,11 @@ export interface AppendUpdateInput {
     update: TaskUpdate;             // The update to append. Its status becomes the task's status.
 }
 
+export interface CreatedBetween {
+    from: Date;                     // Start of the range, inclusive.
+    to: Date;                       // End of the range, exclusive.
+}
+
 /**
  * All access to the `tasks` collection.
  */
@@ -46,6 +51,20 @@ export class TasksStore {
         if (!result) return null;
 
         return Task.fromBSON(result);
+    }
+
+    /**
+     * Finds the tasks created in a time range, most recent first.
+     *
+     * @param {CreatedBetween} range - from (inclusive) and to (exclusive)
+     *
+     * @returns {Task[]} the tasks, empty if there are none
+     */
+    async findTasksCreatedBetween(range: CreatedBetween): Promise<Task[]> {
+
+        const results = await this.db.collection(this.tasksCollection).find({ createdAt: { $gte: range.from, $lt: range.to } }).sort({ createdAt: -1 }).toArray();
+
+        return results.map(result => Task.fromBSON(result));
     }
 
     /**
