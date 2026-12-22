@@ -1,4 +1,5 @@
 import { GitHubRepo } from "../model/GitHubRepo";
+import { GitHubRepoIssue } from "../model/GitHubRepoIssue";
 import { GitHubIssue } from "../util/GitHubIssueURL";
 import { TimedCache } from "../util/TimedCache";
 import { GitHubUnavailableError } from "./GitHubUnavailableError";
@@ -98,6 +99,125 @@ export class GitHubAPI {
     }
 
     /**
+     * Finds the open issues of a public repo of the owner. Pull requests are not issues here and are left out.
+     *
+     * Rules:
+     * - the repo is checked against the list of public repos first: an unknown and a private repo are both "not found", and no issue of them is ever read.
+     * - GitHub lists pull requests among the issues, so they are dropped before the limit is applied, and further pages are read until the limit is reached or there are no more.
+     *
+     * @param {FindOpenIssuesOfRepoInput} input - the name of the repo and how many issues at most
+     *
+     * @returns {Promise<GitHubRepoIssue[] | null>} the issues, newest first, or null if there is no such public repo
+     */
+    async findOpenIssuesOfRepo({ repoName, limit }: FindOpenIssuesOfRepoInput): Promise<GitHubRepoIssue[] | null> {
+
+        const repo = await this.findRepo(repoName);
+
+        if (!repo) return null;
+
+        const issues: GitHubRepoIssue[] = [];
+
+        for (let page = 1; ; page++) {
+
+            const path = `/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/issues?state=open&sort=created&direction=desc&per_page=${PAGE_SIZE}&page=${page}`;
+            const items = await this.getJson({ path, description: `the issues of ${repo.owner}/${repo.name}` });
+
+            if (!Array.isArray(items)) throw new GitHubUnavailableError({ message: `GitHub's answer for the issues of ${repo.owner}/${repo.name} is not a list` });
+
+            issues.push(...items.filter(item => !item.pull_request).map(item => toIssue(item, repo)));
+
+            if (issues.length >= limit || items.length < PAGE_SIZE) return issues.slice(0, limit);
+        }
+    }
+
+    /**
+     * Finds the newest open issues that are in the owner's repos or were created by the owner. Only public repos count.
+     *
+     * Rules:
+     * - two searches (issues in the owner's repos, issues created by the owner), both restricted to public repos.
+     * - merged, an issue found by both appears once, newest first, then the limit is applied.
+     * - the repo of each issue comes from the list of public repos, or is read from GitHub when it belongs to someone else.
+     * - an issue whose repo is private or can't be found is left out.
+     *
+     * @param {number} limit - how many issues at most
+     *
+     * @returns {Promise<GitHubRepoIssue[]>} the issues, newest first
+     */
+    async findLatestIssues(limit: number): Promise<GitHubRepoIssue[]> {
+
+        const [inOwnedRepos, createdByOwner] = await Promise.all([this.searchOpenPublicIssues({ qualifier: `user:${this.owner}`, limit }), this.searchOpenPublicIssues({ qualifier: `author:${this.owner}`, limit })]);
+
+        const newestIssues = newestFirst(withoutDuplicates([...inOwnedRepos, ...createdByOwner])).slice(0, limit);
+        const repos = await this.findReposOf(newestIssues);
+
+        return newestIssues.flatMap(item => {
+
+            const repo = repos.get(repoKeyOf(item));
+
+            return repo ? [toIssue(item, repo)] : [];
+        });
+    }
+
+    /**
+     * Searches the open issues of public repos that match a qualifier, newest first.
+     *
+     * @param {SearchIssuesInput} input - the search qualifier (user: or author:) and how many issues at most
+     *
+     * @returns {Promise<any[]>} the issues as GitHub answers them
+     */
+    private async searchOpenPublicIssues({ qualifier, limit }: SearchIssuesInput): Promise<any[]> {
+
+        const query = encodeURIComponent(`is:issue is:open is:public ${qualifier}`);
+        const result = await this.getJson({ path: `/search/issues?q=${query}&sort=created&order=desc&per_page=${limit}`, description: `the issues matching ${qualifier}` });
+
+        if (!Array.isArray(result?.items)) throw new GitHubUnavailableError({ message: `GitHub's answer for the issues matching ${qualifier} has no items` });
+
+        return result.items;
+    }
+
+    /**
+     * Finds the public repos that issues belong to. Reads each repo of someone else once.
+     *
+     * @param {any[]} items - issues as GitHub answers them
+     *
+     * @returns {Promise<Map<string, GitHubRepo | null>>} the repos by "owner/name" (lower case). null for a repo that is private or can't be found.
+     */
+    private async findReposOf(items: any[]): Promise<Map<string, GitHubRepo | null>> {
+
+        const repoKeys = [...new Set(items.map(repoKeyOf))];
+        const repos = await Promise.all(repoKeys.map(repoKey => this.findRepoByKey(repoKey)));
+
+        return new Map(repoKeys.map((repoKey, index) => [repoKey, repos[index]]));
+    }
+
+    /**
+     * Finds a public repo by "owner/name" (lower case). The owner's repos come from the list of public repos, others are read from GitHub.
+     *
+     * @param {string} repoKey - "owner/name", lower case
+     *
+     * @returns {Promise<GitHubRepo | null>} the repo, or null if it is private or can't be found
+     */
+    private async findRepoByKey(repoKey: string): Promise<GitHubRepo | null> {
+
+        const [repoOwner, repoName] = repoKey.split("/");
+
+        if (repoOwner === this.owner.toLowerCase()) return (await this.listPublicRepos()).find(repo => repo.name.toLowerCase() === repoName) ?? null;
+
+        try {
+
+            const raw = await this.getJson({ path: `/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}`, description: `the repo ${repoKey}` });
+
+            return raw.private === true ? null : toRepo(raw);
+
+        } catch (error) {
+
+            if (error instanceof GitHubUnavailableError && error.status === 404) return null;
+
+            throw error;
+        }
+    }
+
+    /**
      * Lists the public repos of the owner, most recently pushed first. Kept in memory for about a minute and shared by all callers.
      *
      * Rules:
@@ -188,6 +308,49 @@ function toRepo(raw: any): GitHubRepo {
     };
 }
 
+/**
+ * Builds a GitHubRepoIssue from GitHub's representation of an issue.
+ *
+ * @param {any} raw - the issue as GitHub answers it
+ * @param {GitHubRepo} repo - the repo the issue belongs to
+ *
+ * @returns {GitHubRepoIssue} the issue
+ */
+function toIssue(raw: any, repo: GitHubRepo): GitHubRepoIssue {
+
+    return { number: raw.number, title: raw.title, webURL: raw.html_url, createdAt: raw.created_at, author: raw.user.login, repo, isPullRequest: false };
+}
+
+/**
+ * @param {any} item - an issue as the search answers it, which carries the URL of its repo in the API (.../repos/{owner}/{name})
+ *
+ * @returns {string} "owner/name" of its repo, lower case
+ */
+function repoKeyOf(item: any): string {
+
+    return String(item.repository_url).split("/").slice(-2).join("/").toLowerCase();
+}
+
+/**
+ * @param {any[]} items - issues as GitHub answers them
+ *
+ * @returns {any[]} the same issues, once each (by URL)
+ */
+function withoutDuplicates(items: any[]): any[] {
+
+    return [...new Map(items.map(item => [item.html_url, item])).values()];
+}
+
+/**
+ * @param {any[]} items - issues as GitHub answers them
+ *
+ * @returns {any[]} the same issues, newest first
+ */
+function newestFirst(items: any[]): any[] {
+
+    return [...items].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+}
+
 interface GitHubAPIInput {
     tokenProvider: () => Promise<string>;       // Reads the GitHub token.
     owner: string;                              // The GitHub user whose repos are served.
@@ -204,4 +367,14 @@ interface SearchReposInput {
 interface GetJsonInput {
     path: string;                               // The path and query, starting with a slash, on api.github.com.
     description: string;                        // What is being read, for error messages.
+}
+
+interface FindOpenIssuesOfRepoInput {
+    repoName: string;                           // The name of the repo, without the owner.
+    limit: number;                              // How many issues at most.
+}
+
+interface SearchIssuesInput {
+    qualifier: string;                          // The search qualifier: user:{owner} or author:{owner}.
+    limit: number;                              // How many issues at most.
 }
