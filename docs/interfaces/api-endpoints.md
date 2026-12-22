@@ -10,6 +10,11 @@ All paths are relative to the service's base path `/apetasks`.
   - [GET /tasks/{taskId}/stream](#get-taskstaskidstream)
     - [Following a stream by hand](#following-a-stream-by-hand)
   - [GET /tasks/{taskId}/events](#get-taskstaskidevents)
+- [GitHub](#github)
+  - [GET /github/repos](#get-githubrepos)
+  - [GET /github/repos/{name}](#get-githubreposname)
+  - [GET /github/repos/{name}/issues](#get-githubreposnameissues)
+  - [GET /github/issues](#get-githubissues)
 
 ## Tasks
 | Method | Endpoint | Description |
@@ -188,3 +193,51 @@ Update this list when totoms is fixed.
 - Archived events keep their entry ids, so a cursor stays valid when the source changes from `live` to `archive`.
 - Errors: 400 for an invalid `after` or `limit`, 404 for an unknown `taskId`, 500 when Valkey or GCS is unavailable. Success is 200.
 - Auth: the standard Toto JWT. No scope is defined for this endpoint.
+
+## GitHub
+A read-only proxy over the **public** repos and open issues of the GitHub owner (`nicolasances`), so that ape-ui doesn't need a GitHub token. Full behaviour: [docs/features/github-proxy.md](../features/github-proxy.md).
+
+| Method | Endpoint | Description |
+| ------ | -------- | ----------- |
+| GET | `/github/repos` | The public repos most recently pushed to, or (with `name`) those whose name contains a text. |
+| GET | `/github/repos/{name}` | One public repo by its exact name. |
+| GET | `/github/repos/{name}/issues` | The open issues of a public repo, newest first, without pull requests. |
+| GET | `/github/issues` | The newest open issues in the owner's public repos or created by the owner. |
+
+Common rules: auth is the standard Toto JWT, no scope. `limit` is optional, an integer from 1 to 100. Errors: 400 for invalid parameters (every problem in one message), 404 for an unknown or private repo, 502 when GitHub fails (generic message). Success is 200. **Request & Response:** the `GetGitHub*Request` and `GetGitHub*Response` interfaces in [`src/dlg/`](../../src/dlg/); the `GitHubRepo` and `GitHubRepoIssue` shapes in [`src/model/`](../../src/model/).
+
+### GET /github/repos
+**Used for:** the repo picker of ape-ui's New coding task page: the 6 repos most recently pushed to, and search as you type.
+
+`GET /apetasks/github/repos?name=erra&limit=8`
+
+| Param | Required | Rule |
+|---|---|---|
+| `name` | no | Trimmed, not empty. Repos whose name contains it, any position, ignoring case. |
+| `limit` | no | 1 to 100. Default 6 without `name`, 8 with `name`. |
+
+```json
+// Response
+{ "repos": [ { "owner": "nicolasances", "name": "toto-terra", "description": "Terraform for Toto", "cloneURL": "https://github.com/nicolasances/toto-terra.git", "webURL": "https://github.com/nicolasances/toto-terra", "defaultBranch": "main", "pushedAt": "2026-12-20T10:00:00Z" } ] }
+```
+
+### GET /github/repos/{name}
+**Used for:** restoring the selected repo from `?repo=` when ape-ui's page reloads.
+
+Response `{ "repo": { ... } }` (same fields as above). 404 if there is no such public repo.
+
+### GET /github/repos/{name}/issues
+**Used for:** the issue picker once a repo is chosen.
+
+`limit`: default 50. Response:
+
+```json
+{ "issues": [ { "number": 3, "title": "Task tiles on the dashboard", "webURL": "https://github.com/nicolasances/ape-ui/issues/3", "createdAt": "2026-12-13T08:00:00Z", "author": "nicolasances", "repo": { "owner": "nicolasances", "name": "ape-ui", "cloneURL": "...", "webURL": "...", "defaultBranch": "main", "pushedAt": "..." }, "isPullRequest": false } ] }
+```
+
+404 if the repo is unknown or private.
+
+### GET /github/issues
+**Used for:** the "latest issues" shortcut of ape-ui's page.
+
+`limit`: default 10. Same response shape as the issues of a repo.
