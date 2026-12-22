@@ -106,7 +106,7 @@ export class PostTask extends TotoDelegate<PostTaskRequest, PostTaskResponse> {
      */
     private getGitHubAPI(): GitHubAPI {
 
-        if (!this.githubAPI) this.githubAPI = new GitHubAPI({ tokenProvider: () => (this.config as ControllerConfig).getGitHubToken() });
+        if (!this.githubAPI) this.githubAPI = (this.config as ControllerConfig).getGitHubAPI();
 
         return this.githubAPI;
     }

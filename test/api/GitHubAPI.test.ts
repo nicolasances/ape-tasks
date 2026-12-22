@@ -23,7 +23,7 @@ describe("GitHubAPI.findIssueTitle", () => {
     it("returns the title of the issue", async () => {
 
         const calls: FetchCall[] = [];
-        const api = new GitHubAPI({ tokenProvider: async () => "secret-token", fetchImpl: fakeFetch(calls, 200, { title: "Task tiles on the dashboard" }) });
+        const api = new GitHubAPI({ owner: "nicolasances", tokenProvider: async () => "secret-token", fetchImpl: fakeFetch(calls, 200, { title: "Task tiles on the dashboard" }) });
 
         const title = await api.findIssueTitle(issue);
 
@@ -33,7 +33,7 @@ describe("GitHubAPI.findIssueTitle", () => {
     it("sends the token only to api.github.com", async () => {
 
         const calls: FetchCall[] = [];
-        const api = new GitHubAPI({ tokenProvider: async () => "secret-token", fetchImpl: fakeFetch(calls, 200, { title: "t" }) });
+        const api = new GitHubAPI({ owner: "nicolasances", tokenProvider: async () => "secret-token", fetchImpl: fakeFetch(calls, 200, { title: "t" }) });
 
         await api.findIssueTitle(issue);
 
@@ -43,14 +43,14 @@ describe("GitHubAPI.findIssueTitle", () => {
 
     it("fails on a 404 without leaking the token in the error", async () => {
 
-        const api = new GitHubAPI({ tokenProvider: async () => "secret-token", fetchImpl: fakeFetch([], 404, {}) });
+        const api = new GitHubAPI({ owner: "nicolasances", tokenProvider: async () => "secret-token", fetchImpl: fakeFetch([], 404, {}) });
 
         await assert.rejects(api.findIssueTitle(issue), (error: Error) => /404/.test(error.message) && !error.message.includes("secret-token"));
     });
 
     it("fails when the response has no title", async () => {
 
-        const api = new GitHubAPI({ tokenProvider: async () => "t", fetchImpl: fakeFetch([], 200, {}) });
+        const api = new GitHubAPI({ owner: "nicolasances", tokenProvider: async () => "t", fetchImpl: fakeFetch([], 200, {}) });
 
         await assert.rejects(api.findIssueTitle(issue), /title/);
     });
@@ -58,7 +58,7 @@ describe("GitHubAPI.findIssueTitle", () => {
     it("fails when the token cannot be read", async () => {
 
         const calls: FetchCall[] = [];
-        const api = new GitHubAPI({ tokenProvider: async () => { throw new Error("secret not found"); }, fetchImpl: fakeFetch(calls, 200, { title: "t" }) });
+        const api = new GitHubAPI({ owner: "nicolasances", tokenProvider: async () => { throw new Error("secret not found"); }, fetchImpl: fakeFetch(calls, 200, { title: "t" }) });
 
         await assert.rejects(api.findIssueTitle(issue), /secret not found/);
         assert.strictEqual(calls.length, 0);
@@ -67,7 +67,7 @@ describe("GitHubAPI.findIssueTitle", () => {
     it("gives up after the timeout", async () => {
 
         const hangingFetch = ((url: any, init: any) => new Promise((resolve, reject) => init.signal.addEventListener("abort", () => reject(new Error("aborted"))))) as HttpFetch;
-        const api = new GitHubAPI({ tokenProvider: async () => "t", fetchImpl: hangingFetch, timeoutMs: 20 });
+        const api = new GitHubAPI({ owner: "nicolasances", tokenProvider: async () => "t", fetchImpl: hangingFetch, timeoutMs: 20 });
 
         await assert.rejects(api.findIssueTitle(issue), /aborted/);
     });

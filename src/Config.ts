@@ -1,9 +1,11 @@
 import Redis from 'ioredis';
 import { APIOptions, TotoControllerConfig } from 'totoms';
+import { GitHubAPI } from './api/GitHubAPI';
 
 export class ControllerConfig extends TotoControllerConfig {
 
     private static redisClient: Promise<Redis> | null = null;      // The Valkey client, shared by the whole service. Created on first use.
+    private static githubAPI: GitHubAPI | null = null;             // The GitHub client, shared by the whole service so that its cache of repos is shared too. Created on first use.
 
     /**
      * The secrets holding the MongoDB credentials (nicolasances/toto-terra#62).
@@ -35,6 +37,27 @@ export class ControllerConfig extends TotoControllerConfig {
     async getGitHubToken(): Promise<string> {
 
         return this.secretsManager.getSecret("coding-agent-gh-token");
+    }
+
+    /**
+     * @returns {string} the GitHub user whose public repos and issues the service serves
+     */
+    getGitHubOwner(): string {
+        return "nicolasances";
+    }
+
+    /**
+     * Returns the GitHub client, creating it on first use.
+     *
+     * It is shared by the whole service, so that all the endpoints use the same cache of repos.
+     *
+     * @returns {GitHubAPI} the GitHub client
+     */
+    getGitHubAPI(): GitHubAPI {
+
+        if (!ControllerConfig.githubAPI) ControllerConfig.githubAPI = new GitHubAPI({ tokenProvider: () => this.getGitHubToken(), owner: this.getGitHubOwner() });
+
+        return ControllerConfig.githubAPI;
     }
 
     /**

@@ -1,5 +1,7 @@
 import { getHyperscalerConfiguration, SupportedHyperscalers, TotoMicroservice, TotoMicroserviceConfiguration } from 'totoms';
 import { ControllerConfig } from "./Config";
+import { GetGitHubRepo } from './dlg/GetGitHubRepo';
+import { GetGitHubRepos } from './dlg/GetGitHubRepos';
 import { GetTaskEventStream } from './dlg/GetTaskEventStream';
 import { GetTaskEvents } from './dlg/GetTaskEvents';
 import { GetTasks } from './dlg/GetTasks';
@@ -22,6 +24,8 @@ const config: TotoMicroserviceConfiguration = {
             { method: 'POST', path: '/tasks/:taskId/updates', delegate: PostTaskUpdate, options: { scopes: ["task:update"] } },
             { method: 'POST', path: '/tasks/:taskId/events', delegate: PostTaskEvents, options: { scopes: ["events:write"] } },
             { method: 'GET', path: '/tasks/:taskId/events', delegate: GetTaskEvents },
+            { method: 'GET', path: '/github/repos', delegate: GetGitHubRepos },
+            { method: 'GET', path: '/github/repos/:name', delegate: GetGitHubRepo },
         ],
         streamEndpoints: [
             { method: 'GET', path: '/tasks/:taskId/stream', delegate: GetTaskEventStream, options: { sseEndpoint: true } },
