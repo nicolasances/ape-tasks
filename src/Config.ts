@@ -30,6 +30,14 @@ export class ControllerConfig extends TotoControllerConfig {
     }
 
     /**
+     * @returns {Promise<string>} the GitHub token, read from the secret coding-agent-gh-token. Only ever to be sent to api.github.com.
+     */
+    async getGitHubToken(): Promise<string> {
+
+        return this.secretsManager.getSecret("coding-agent-gh-token");
+    }
+
+    /**
      * Returns the Valkey client, connecting it on first use.
      *
      * Rules:

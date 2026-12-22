@@ -2,6 +2,7 @@ import assert from "assert";
 import { Request } from "express";
 import { MessageDestination, TotoControllerConfig, TotoMessage, TotoMessageBus } from "totoms";
 import { AgentsDataBucketAPI, WriteTaskFileInput } from "../../src/api/AgentsDataBucketAPI";
+import { GitHubAPI } from "../../src/api/GitHubAPI";
 import { PostTask } from "../../src/dlg/PostTask";
 import { TasksStore } from "../../src/store/TasksStore";
 import { FakeTasksStore } from "../store/FakeTasksStore";
@@ -191,5 +192,100 @@ describe("PostTask.do", () => {
         await assert.rejects(postTask(delegate, codingBody), /403 Forbidden/);
 
         assert.strictEqual(store.tasks.length, 0);
+    });
+
+    describe("what the task is about", () => {
+
+        /**
+         * Fake GitHub client that answers with a title, or fails if configured to. Records the issues looked up.
+         */
+        class FakeGitHubAPI {
+
+            lookups: any[] = [];            // Issues looked up, in order.
+            title: string = "Task tiles on the dashboard";
+            failWith?: Error;               // If set, every lookup fails with this error.
+
+            async findIssueTitle(issue: any): Promise<string> {
+
+                this.lookups.push(issue);
+
+                if (this.failWith) throw this.failWith;
+
+                return this.title;
+            }
+        }
+
+        function newDelegate(log: string[], store: FakeTasksStore, github: FakeGitHubAPI, bus: FakeMessageBus = new FakeMessageBus({ log })) {
+
+            return new PostTask(bus as unknown as TotoMessageBus, {} as TotoControllerConfig, { bucketAPI: new FakeAgentsDataBucket({ log }) as unknown as AgentsDataBucketAPI, tasksStore: store as unknown as TasksStore, githubAPI: github as unknown as GitHubAPI });
+        }
+
+        it("stores repoURL, issueURL, issueNumber and issueTitle on the record", async () => {
+
+            const log: string[] = [];
+            const store = new FakeTasksStore({ log });
+
+            await postTask(newDelegate(log, store, new FakeGitHubAPI()), codingBody);
+
+            assert.strictEqual(store.tasks[0].repoURL, "https://github.com/a/b.git");
+            assert.strictEqual(store.tasks[0].issueURL, "https://github.com/a/b/issues/3");
+            assert.strictEqual(store.tasks[0].issueNumber, 3);
+            assert.strictEqual(store.tasks[0].issueTitle, "Task tiles on the dashboard");
+        });
+
+        it("looks the title up for the owner, repo and number of the issue URL", async () => {
+
+            const log: string[] = [];
+            const github = new FakeGitHubAPI();
+
+            await postTask(newDelegate(log, new FakeTasksStore({ log }), github), codingBody);
+
+            assert.deepStrictEqual(github.lookups, [{ owner: "a", repo: "b", issueNumber: 3 }]);
+        });
+
+        it("still records and publishes the task, without a title, when the lookup fails", async () => {
+
+            const log: string[] = [];
+            const store = new FakeTasksStore({ log });
+            const bus = new FakeMessageBus({ log });
+            const github = new FakeGitHubAPI();
+            github.failWith = new Error("GitHub answered 503");
+
+            await postTask(newDelegate(log, store, github, bus), codingBody);
+
+            assert.strictEqual(store.tasks.length, 1);
+            assert.strictEqual(store.tasks[0].issueTitle, undefined);
+            assert.strictEqual(store.tasks[0].issueNumber, 3);
+            assert.strictEqual(bus.published.length, 1);
+        });
+
+        it("records the task without number and title, and makes no lookup, when issueURL is not a GitHub issue URL", async () => {
+
+            const log: string[] = [];
+            const store = new FakeTasksStore({ log });
+            const github = new FakeGitHubAPI();
+
+            await postTask(newDelegate(log, store, github), { type: "coding", payload: { repoURL: "r", issueURL: "https://gitlab.com/a/b/issues/3" } });
+
+            assert.strictEqual(github.lookups.length, 0);
+            assert.strictEqual(store.tasks[0].issueNumber, undefined);
+            assert.strictEqual(store.tasks[0].issueTitle, undefined);
+            assert.strictEqual(store.tasks[0].issueURL, "https://gitlab.com/a/b/issues/3");
+        });
+
+        it("looks the title up before the record is inserted, and leaves the Task File unchanged", async () => {
+
+            const log: string[] = [];
+            const bucket = new FakeAgentsDataBucket({ log });
+            const github = new FakeGitHubAPI();
+            const originalLookup = github.findIssueTitle.bind(github);
+            github.findIssueTitle = async (issue: any) => { log.push("lookup"); return originalLookup(issue); };
+            const delegate = new PostTask(new FakeMessageBus({ log }) as unknown as TotoMessageBus, {} as TotoControllerConfig, { bucketAPI: bucket as unknown as AgentsDataBucketAPI, tasksStore: new FakeTasksStore({ log }) as unknown as TasksStore, githubAPI: github as unknown as GitHubAPI });
+
+            const response = await postTask(delegate, codingBody);
+
+            assert.ok(log.indexOf("lookup") < log.indexOf("insert"));
+            assert.deepStrictEqual(bucket.writes[0].content, { taskId: response.taskId, repoURL: "https://github.com/a/b.git", issueURL: "https://github.com/a/b/issues/3" });
+        });
     });
 });
